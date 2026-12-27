@@ -1,6 +1,7 @@
 """Run from the repository root with a dedicated bucket created by cmd/smoke."""
 import argparse
 import json
+import os
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import unquote
@@ -14,12 +15,12 @@ from botocore.config import Config
 from botocore.credentials import Credentials
 from botocore.exceptions import ClientError
 
-ENDPOINT = "http://127.0.0.1:8080"
+ENDPOINT = os.getenv("GRASK_E2E_ENDPOINT", "http://127.0.0.1:8080")
 REGION = "us-east-1"
 
 
 def client(key):
-    return boto3.client(
+    sdk = boto3.client(
         "s3", endpoint_url=ENDPOINT, region_name=REGION,
         aws_access_key_id=key["id"], aws_secret_access_key=key["secret"],
         config=Config(signature_version="s3v4", proxies={}, retries={"max_attempts": 0},
@@ -27,6 +28,13 @@ def client(key):
                       request_checksum_calculation="when_required",
                       response_checksum_validation="when_required"),
     )
+
+    def record(model, http_response, **kwargs):
+        print(model.name, http_response.status_code, http_response.headers.get("x-amz-request-id"))
+
+    if os.getenv("GRASK_E2E_ENDPOINT"):
+        sdk.meta.events.register("after-call.s3", record)
+    return sdk
 
 
 def signed(key, method, path, expected, tamper=False):
@@ -41,15 +49,26 @@ def signed(key, method, path, expected, tamper=False):
     except HTTPError as exc:
         response = exc
     with response:
-        assert response.status == expected, (response.status, response.read())
+        assert response.status == expected, (response.status, response.headers.get("X-Amz-Request-Id"), response.read())
         if tamper:
             assert response.headers["X-Error-Code"] == "XAmzContentSHA256Mismatch"
+
+
+ERROR_STATUS = {
+    "InvalidArgument": 400, "InvalidBucketName": 400, "InvalidDigest": 400, "BadDigest": 400,
+    "AccessDenied": 403, "InvalidAccessKeyId": 403, "SignatureDoesNotMatch": 403,
+    "NoSuchBucket": 404, "NoSuchKey": 404, "MethodNotAllowed": 405,
+    "BucketNotEmpty": 409, "BucketAlreadyExists": 409, "BucketAlreadyOwnedByYou": 409,
+    "PreconditionFailed": 412, "InvalidRange": 416, "NotImplemented": 501, "QuotaExceeded": 507,
+}
 
 
 def denied(operation, obj, code="AccessDenied", **kwargs):
     try:
         operation(**obj, **kwargs)
     except ClientError as exc:
+        expected = int(code) if code.isdecimal() else ERROR_STATUS[code]
+        assert exc.response["ResponseMetadata"]["HTTPStatusCode"] == expected, exc
         assert exc.response["Error"]["Code"] == code, exc
         return
     raise AssertionError("Unexpected success")
@@ -219,6 +238,13 @@ def main(bucket, allow_first=False):
     owner.put_object(**obj, Body=b"data")
     owner.put_object(**special, Body=b"special")
     assert owner.get_object(**special)["Body"].read() == b"special"
+    denied(client(dict(admin, secret="x" * 48)).get_object, obj, "SignatureDoesNotMatch")
+    denied(owner.create_bucket, dict(Bucket="xn--example"), "InvalidBucketName")
+    denied(owner.list_objects_v2, dict(Bucket=bucket), "InvalidArgument", MaxKeys=1001)
+    denied(owner.list_objects_v2, dict(Bucket=bucket), "InvalidArgument", ContinuationToken="corrupt")
+    denied(owner.put_object, obj, "InvalidDigest", Body=b"bad", ContentMD5="broken")
+    denied(owner.put_object, obj, "NotImplemented", Body=b"bad", ACL="public-read")
+    assert owner.get_object(**obj)["Body"].read() == b"data"
     check_reads(owner, guest, obj)
     check_listing(owner, obj, special)
     meta = owner.head_object(**obj)["ResponseMetadata"]
