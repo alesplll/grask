@@ -70,3 +70,12 @@ func classifyServiceError(err error) (int, string) {
 		return 502, "InternalError"
 	}
 }
+
+// A throttled catalog and a full Storage node both report ResourceExhausted.
+func writeCatalogError(w http.ResponseWriter, r *http.Request, err error) {
+	if status.Code(err) == codes.ResourceExhausted {
+		fail(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
+		return
+	}
+	writeServiceError(w, r, err)
+}

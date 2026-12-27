@@ -154,6 +154,10 @@ test-storage:
 	go test ./services/storage/... -count=1
 
 # Requires the running Gateway MVP stack; creates a unique smoke bucket.
+.PHONY: test-s3-e2e
+test-s3-e2e: gateway-keys
+	bash services/gateway/tests/run-e2e.sh
+
 .PHONY: test-gateway smoke-gateway smoke-gateway-local
 smoke-gateway:
 	go run ./services/gateway/cmd/smoke

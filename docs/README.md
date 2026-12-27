@@ -1,33 +1,31 @@
 # Документация Grask
 
+Grask хранит файлы и их версии на вашем сервере. Через S3 API приложение может записывать данные, читать их по ключу и получать список объектов. Владелец бакета управляет доступом к каждому файлу.
+
 ## С чего начать
 
-[Обзор проекта](../README.md) описывает назначение и состояние реализации;
-[Getting Started](../GETTING_STARTED.md) — запуск Grask, адреса и диагностику.
+- [Обзор возможностей](../README.md) и [первый запуск](../GETTING_STARTED.md).
+- [Примеры с boto3](../services/gateway/README.md#примеры-использования) и [сценарии с ожидаемыми ответами](s3-e2e.md).
+- [Архитектура и схемы запросов](https://github.com/alesplll/grask/wiki/Architecture).
 
 ## Сервисы
 
 | Сервис | Ответственность | Документация |
 |---|---|---|
-| Auth | credentials через Users, выпуск и проверка JWT | [README](../services/auth/README.md) |
-| Users | учётные записи и password hashes | [README](../services/users/README.md) |
-| AuthZ | ReBAC graph и decision cache | [README](../services/authz/README.md) |
-| Metadata | buckets, keys и версии | [README](../services/metadata/README.md) |
-| Storage | blob bytes и multipart | [README](../services/storage/README.md) |
-| Quota | резервирование и учёт квот | [README](../services/quota/README.md) |
+| Auth | Проверка пароля через Users, выпуск и проверка JWT | [README](../services/auth/README.md) |
+| Users | Учётные записи и хеши паролей | [README](../services/users/README.md) |
+| AuthZ | Права пользователей и групп, кэш решений | [README](../services/authz/README.md) |
+| Metadata | Бакеты, ключи и версии | [README](../services/metadata/README.md) |
+| Storage | Хранение файлов и составная загрузка через gRPC | [README](../services/storage/README.md) |
+| Quota | Резервирование и учёт квот | [README](../services/quota/README.md) |
 | Gateway | Управление бакетами, HTTP PUT/GET/HEAD/DELETE объектов и ListObjectsV2 | [README](../services/gateway/README.md) |
-
-У всех сервисных README одинаковый порядок: назначение → архитектура → структура →
-API → данные/сценарии → конфигурация → запуск → примеры → диагностика → разработка/тесты →
-ограничения → ссылки. Специфические подробности сохраняются внутри этих разделов.
-Корневой README, эта карта и E2E README описывают другие сущности и имеют свою структуру.
 
 ## Текущее устройство и разработка
 
 - [Проверки CI](ci.md) и их локальный запуск.
 - [Filesystem Storage](storage-fs-architecture.md): фактические пути и commit.
 - [Storage test inventory](../services/storage/tests.md): существующие проверки.
-- [E2E kit](../e2e/README.md): общий test harness и отдельная PostgreSQL.
+- [E2E kit](../e2e/README.md): библиотека интеграционных тестов Metadata и отдельная PostgreSQL.
 
 ## Проектируемая архитектура
 

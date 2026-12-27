@@ -230,14 +230,10 @@ func (g *Gateway) resolve(w http.ResponseWriter, r *http.Request, req *metadatav
 	defer cancel()
 	a, err := g.catalog.ResolveObjectAccess(ctx, req)
 	if err != nil {
-		if status.Code(err) == codes.ResourceExhausted {
-			fail(w, r, 503, "ServiceUnavailable")
-			return nil
-		}
 		if req.ObjectId != "" && status.Code(err) == codes.NotFound {
 			fail(w, r, 403, "AccessDenied")
 		} else {
-			writeServiceError(w, r, err)
+			writeCatalogError(w, r, err)
 		}
 		return nil
 	}

@@ -2,6 +2,7 @@
 import argparse
 import getpass
 import json
+import os
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 import grpc
@@ -19,7 +20,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 def create_user(name, email, password):
     """Operator-only operation on the trusted local Users port."""
-    with grpc.insecure_channel("127.0.0.1:50054") as channel:
+    with grpc.insecure_channel(os.getenv("GRASK_E2E_USERS", "127.0.0.1:50054")) as channel:
         return UserV1Stub(channel).Create(users.CreateRequest(
             user_info=users.UserInfo(name=name, email=email),
             password=password, password_confirm=password,
@@ -27,7 +28,7 @@ def create_user(name, email, password):
 
 
 def credentials(access, method="POST"):
-    request = Request("http://127.0.0.1:8080/_grask/credentials", method=method,
+    request = Request(os.getenv("GRASK_E2E_ENDPOINT", "http://127.0.0.1:8080") + "/_grask/credentials", method=method,
                       headers={"Authorization": "Bearer " + access})
     with build_opener(ProxyHandler({}), NoRedirect()).open(request, timeout=5) as response:
         if method == "POST":
@@ -36,7 +37,7 @@ def credentials(access, method="POST"):
 
 class Session:
     def __init__(self):
-        self.channel = grpc.insecure_channel("127.0.0.1:50050")
+        self.channel = grpc.insecure_channel(os.getenv("GRASK_E2E_AUTH", "127.0.0.1:50050"))
         self.auth = AuthV1Stub(self.channel)
         self.refresh_token = None
 
