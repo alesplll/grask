@@ -1,5 +1,27 @@
 # Grask
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go" alt="Go 1.26.12" />
+  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" />
+  <img src="https://img.shields.io/badge/Rust-1.95-000000?logo=rust&logoColor=white" alt="Rust 1.95" />
+  <img src="https://img.shields.io/badge/gRPC-Protobuf-00C7B7" alt="gRPC and Protobuf" />
+  <img src="https://img.shields.io/badge/S3%20API-SigV4-FF9900" alt="S3 API · SigV4" />
+  <img src="https://img.shields.io/badge/ReBAC-Authorization-6B46C1" alt="ReBAC" />
+  <br />
+  <img src="https://img.shields.io/badge/Neo4j-Graph%20DB-008CC1?logo=neo4j&logoColor=white" alt="Neo4j" />
+  <img src="https://img.shields.io/badge/PostgreSQL-Metadata-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
+  <img src="https://img.shields.io/badge/Redis-Cache-DC382D?logo=redis&logoColor=white" alt="Redis" />
+  <img src="https://img.shields.io/badge/Kafka-Events-231F20?logo=apachekafka&logoColor=white" alt="Kafka" />
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker" />
+  <br />
+  <img src="https://img.shields.io/badge/OpenTelemetry-Tracing-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry" />
+  <img src="https://img.shields.io/badge/Jaeger-Tracing-66CFE3?logo=jaeger&logoColor=white" alt="Jaeger" />
+  <img src="https://img.shields.io/badge/Prometheus-Metrics-E6522C?logo=prometheus&logoColor=white" alt="Prometheus" />
+  <img src="https://img.shields.io/badge/Grafana-Dashboards-F46800?logo=grafana&logoColor=white" alt="Grafana" />
+  <img src="https://img.shields.io/badge/Elasticsearch-Logs-005571?logo=elasticsearch&logoColor=white" alt="Elasticsearch" />
+  <img src="https://img.shields.io/badge/Kibana-UI-E8488B?logo=kibana&logoColor=white" alt="Kibana" />
+</p>
+
 Grask — объектное хранилище, которое можно развернуть на своём сервере. Приложения загружают и скачивают файлы через S3 API. Владелец решает, кто может читать каждый файл.
 
 Например, команда хранит отчёты в общем контейнере для файлов — бакете. Владелец открывает коллеге один отчёт. Коллега может скачать свежую версию по известному пути, но не видит список остальных файлов и не может менять данные. После отзыва единственного разрешения следующий запрос на чтение вернёт 403.
