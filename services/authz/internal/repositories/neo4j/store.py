@@ -2,6 +2,7 @@
 
 from neo4j import GraphDatabase
 from typing import List, Optional
+from uuid import uuid4
 from internal.types import DecisionVersion, Tuple
 from internal.repositories.neo4j.schema import (
     NodeLabel,
@@ -39,6 +40,14 @@ class Neo4jStore:
             f"CREATE CONSTRAINT IF NOT EXISTS FOR (n:`{label}`) "
             f"REQUIRE n.{field} IS UNIQUE"
         ).consume()
+
+    def warm_up_object_read(self) -> None:
+        """Run Gateway's read-only queries before accepting requests."""
+        subject, resource = f"user:{uuid4()}", f"object:{uuid4()}"
+        self.version(subject, resource)
+        # A miss also runs the legacy direct-edge fallback. Bypass the service
+        # so the probe cannot populate Redis or emit an audit decision.
+        self.check(subject, "read", resource)
 
     def version(self, subject: str, object: str) -> DecisionVersion:
         query = """

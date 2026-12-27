@@ -1,6 +1,6 @@
 """Run from the repository root with a dedicated bucket created by cmd/smoke."""
+import argparse
 import json
-import sys
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import unquote
@@ -177,10 +177,29 @@ def check_buckets(owner, guest):
     print("PASS boto3 bucket creation, ownership, nonempty delete, name reuse and listing")
 
 
-def main(bucket):
+def check_first_read(bucket, admin, reader, allow_first):
+    # Run before any other non-owner read. Owner requests bypass AuthZ.
+    owner = client(admin)
+    key = f"cold-read/{uuid4()}"
+    obj = dict(Bucket=bucket, Key=key)
+    owner.put_object(**obj, Body=b"cold")
+    oid = owner.head_object(**obj)["ResponseMetadata"]["HTTPHeaders"]["x-grask-object-id"]
+    grant = f"/_grask/grants/{oid}/{reader['user']}"
+    if not allow_first:
+        signed(reader, "GET", f"/{bucket}/{key}", 403)
+    signed(admin, "PUT", grant, 204)
+    signed(reader, "GET", f"/{bucket}/{key}", 200)
+    signed(admin, "DELETE", grant, 204)
+    signed(reader, "GET", f"/{bucket}/{key}", 403)
+    owner.delete_object(**obj)
+    print("PASS first non-owner GET, grant and revoke without retries")
+
+
+def main(bucket, allow_first=False):
     assert bucket.startswith("gateway-smoke-")
     admin, reader = json.loads(Path(".gateway.env").read_text().split("=", 1)[1].strip().strip("'"))
     owner, guest = client(admin), client(reader)
+    check_first_read(bucket, admin, reader, allow_first)
     check_buckets(owner, guest)
     obj = dict(Bucket=bucket, Key=f"sdk/{uuid4()}")
     special = dict(Bucket=bucket, Key=obj["Key"] + "/путь +%.txt")
@@ -228,4 +247,9 @@ def main(bucket):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bucket")
+    parser.add_argument("--allow-first", action="store_true",
+                        help="grant READ before the first non-owner GET on a fresh stack")
+    args = parser.parse_args()
+    main(args.bucket, allow_first=args.allow_first)
