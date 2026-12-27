@@ -26,7 +26,7 @@
 | Users | gofmt | go vet, Staticcheck | Go | Ручной smoke миграций | Go | Общая проверка | Trivy |
 | Metadata | gofmt | go vet, Staticcheck | Go | PostgreSQL 16 с миграциями, бакеты и объекты | Go | Общая проверка | Trivy |
 | Storage | gofmt | go vet, Staticcheck | Go | В smoke Gateway | Go | Общая проверка | Trivy |
-| Gateway | gofmt | go vet, Staticcheck | Go с race detector | Compose и boto3, включая S3 и ReBAC | Go | Использует общие контракты | Trivy |
+| Gateway | gofmt | go vet, Staticcheck | Go с race detector | Изолированный Compose, Go SDK, boto3, AWS CLI, ReBAC и отказы | Go | Использует общие контракты | Trivy |
 | AuthZ | Ruff | Ruff, mypy | pytest | Маркер `integration`, Neo4j 5.21 и Redis 7.4 | pytest-cov | Общая проверка | Trivy |
 | Quota | rustfmt | Clippy | Cargo, включая gRPC | Redis 7.4, помеченные `#[ignore]` тесты | — | Общая проверка контракта, Rust bindings при сборке | Trivy |
 
@@ -88,17 +88,7 @@ make down-e2e
 выделенной БД задайте `E2E_METADATA_DB_DSN` и вызовите
 `make test-metadata-integration`.
 
-Для smoke Gateway используйте отдельный проект Compose. Команда `smoke-gateway-local`
-строит стенд и печатает имя созданного бакета.
-
-```bash
-export COMPOSE_PROJECT_NAME=grask-gateway-ci
-make smoke-gateway-local
-python3 -m venv .venv
-.venv/bin/python -m pip install boto3==1.45.7
-.venv/bin/python services/gateway/tests/s3.py <имя-бакета-из-Smoke-bucket>
-docker compose --profile services down -v
-```
+Для Gateway запустите `make test-s3-e2e`. [Сценарии и ожидаемые ответы](s3-e2e.md) описывают два холодных запуска и отказы зависимостей. GitHub Actions хранит артефакт `s3-e2e` семь дней. В нём доступны журнал запуска, идентификаторы запросов и снимок потребления ресурсов контейнерами. При ошибке до остановки стенда сохраняются логи Compose.
 
 ### AuthZ и Quota
 
