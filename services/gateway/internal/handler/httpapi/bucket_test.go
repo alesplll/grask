@@ -14,6 +14,7 @@ import (
 	"github.com/alesplll/grask/services/gateway/internal/handler/httpapi"
 	"github.com/alesplll/grask/services/gateway/internal/sigv4"
 	"github.com/alesplll/grask/services/gateway/internal/testkit"
+	"github.com/alesplll/grask/shared/pkg/go-kit/logger"
 	meta "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -151,6 +152,31 @@ func TestBucketRequestBoundaries(t *testing.T) {
 				require.Contains(t, rec.Body.String(), "<RequestId>"+id+"</RequestId>")
 				require.Contains(t, rec.Body.String(), "<Code>"+tc.problem+"</Code>")
 			}
+		})
+	}
+}
+
+func TestBucketMetadataThrottle(t *testing.T) {
+	logger.SetNopLogger()
+	for _, tc := range []struct{ method, path, op string }{
+		{http.MethodPut, "/new-bucket", testkit.OpCreateBucket},
+		{http.MethodHead, "/" + testkit.Bucket, testkit.OpHeadBucket},
+		{http.MethodDelete, "/" + testkit.Bucket, testkit.OpDeleteOwnedBucket},
+		{http.MethodGet, "/", testkit.OpListBuckets},
+		{http.MethodGet, "/" + testkit.Bucket + "?list-type=2", testkit.OpHeadBucket},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			u := testkit.New()
+			key := sigv4.Key{ID: "owner", Secret: strings.Repeat("x", 32), User: uuid.NewString()}
+			u.OwnerID = key.User
+			u.FailMetadata(status.Error(codes.ResourceExhausted, "too many requests"), tc.op)
+			h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{key.ID: key}, nil, nil, nil, 1, time.Second)
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			require.NoError(t, key.Sign(req, sigv4.EmptyHash, time.Now()))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+			require.Equal(t, "ServiceUnavailable", rec.Header().Get("X-Error-Code"))
 		})
 	}
 }

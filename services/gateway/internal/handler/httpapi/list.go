@@ -111,7 +111,7 @@ func (g *Gateway) listObjects(w http.ResponseWriter, r *http.Request, user strin
 	defer cancel()
 	bucket, err := g.catalog.HeadBucket(ctx, &meta.HeadBucketRequest{BucketName: out.Name})
 	if err != nil {
-		writeServiceError(w, r, err)
+		writeCatalogError(w, r, err)
 		return
 	}
 	if !bucket.GetExists() {
@@ -141,7 +141,7 @@ func (g *Gateway) listObjects(w http.ResponseWriter, r *http.Request, user strin
 	if out.MaxKeys > 0 {
 		page, err := g.catalog.ListObjects(ctx, req)
 		if err != nil {
-			writeServiceError(w, r, err)
+			writeCatalogError(w, r, err)
 			return
 		}
 		// Older Metadata servers ignore the owner/generation fields. Fail closed.

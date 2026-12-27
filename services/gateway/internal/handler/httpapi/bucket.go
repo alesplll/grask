@@ -132,7 +132,7 @@ func (g *Gateway) createBucket(w http.ResponseWriter, r *http.Request, user, nam
 		return
 	}
 	if err != nil {
-		writeServiceError(w, r, err)
+		writeCatalogError(w, r, err)
 		return
 	}
 	if !validID(out.GetBucketId()) {
@@ -146,7 +146,7 @@ func (g *Gateway) createBucket(w http.ResponseWriter, r *http.Request, user, nam
 func (g *Gateway) ownedBucket(ctx context.Context, w http.ResponseWriter, r *http.Request, user, name string) (string, bool) {
 	bucket, err := g.catalog.HeadBucket(ctx, &meta.HeadBucketRequest{BucketName: name})
 	if err != nil {
-		writeServiceError(w, r, err)
+		writeCatalogError(w, r, err)
 		return "", false
 	}
 	if !bucket.GetExists() {
@@ -215,7 +215,7 @@ func (g *Gateway) deleteBucket(w http.ResponseWriter, r *http.Request, user, nam
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		writeServiceError(w, r, err)
+		writeCatalogError(w, r, err)
 	}
 }
 
@@ -243,7 +243,7 @@ func (g *Gateway) listBuckets(w http.ResponseWriter, r *http.Request, user strin
 	defer cancel()
 	buckets, err := g.catalog.ListBuckets(ctx, &meta.ListBucketsRequest{OwnerId: user})
 	if err != nil {
-		writeServiceError(w, r, err)
+		writeCatalogError(w, r, err)
 		return
 	}
 	out := listBucketsResult{OwnerID: user}
