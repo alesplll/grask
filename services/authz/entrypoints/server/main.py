@@ -52,6 +52,10 @@ def serve():
     container = Container(cfg)
     add_named("neo4j", container.neo4j_store.close)
 
+    # Cold Cypher plans can exceed Gateway's Check deadline. Fail startup
+    # on query errors rather than advertising readiness on either health API.
+    container.neo4j_store.warm_up_object_read()
+
     # ── gRPC server ────────────────────────────────────────────────────────
 
     server = grpc.server(

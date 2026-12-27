@@ -496,3 +496,9 @@ def test_delete_returns_the_time_of_the_removal(neo4j_store, clean_graph):
     removed = neo4j_store.delete_tuple(t)
 
     assert removed >= created
+
+
+def test_warmup_leaves_graph_empty(neo4j_store, clean_graph):
+    neo4j_store.warm_up_object_read()
+    with neo4j_store.driver.session() as session:
+        assert session.run("MATCH (n) RETURN count(n) AS nodes").single()["nodes"] == 0
