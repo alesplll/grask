@@ -1,25 +1,25 @@
 # Grask
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Go-1.26.12-00ADD8?logo=go" alt="Go 1.26.12" />
-  <img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white" alt="Python 3.12" />
-  <img src="https://img.shields.io/badge/Rust-1.95-000000?logo=rust&logoColor=white" alt="Rust 1.95" />
-  <img src="https://img.shields.io/badge/gRPC-Protobuf-00C7B7" alt="gRPC and Protobuf" />
-  <img src="https://img.shields.io/badge/S3%20API-SigV4-FF9900" alt="S3 API · SigV4" />
-  <img src="https://img.shields.io/badge/ReBAC-Authorization-6B46C1" alt="ReBAC" />
+  <img src="docs/badges/go.svg" alt="Go 1.26.12" />
+  <img src="docs/badges/python.svg" alt="Python 3.12" />
+  <img src="docs/badges/rust.svg" alt="Rust 1.95" />
+  <img src="docs/badges/grpc.svg" alt="gRPC and Protobuf" />
+  <img src="docs/badges/s3-api.svg" alt="S3 API · SigV4" />
+  <img src="docs/badges/rebac.svg" alt="ReBAC" />
   <br />
-  <img src="https://img.shields.io/badge/Neo4j-Graph%20DB-008CC1?logo=neo4j&logoColor=white" alt="Neo4j" />
-  <img src="https://img.shields.io/badge/PostgreSQL-Metadata-4169E1?logo=postgresql&logoColor=white" alt="PostgreSQL" />
-  <img src="https://img.shields.io/badge/Redis-Cache-DC382D?logo=redis&logoColor=white" alt="Redis" />
-  <img src="https://img.shields.io/badge/Kafka-Events-231F20?logo=apachekafka&logoColor=white" alt="Kafka" />
-  <img src="https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white" alt="Docker" />
+  <img src="docs/badges/neo4j.svg" alt="Neo4j" />
+  <img src="docs/badges/postgresql.svg" alt="PostgreSQL" />
+  <img src="docs/badges/redis.svg" alt="Redis" />
+  <img src="docs/badges/kafka.svg" alt="Kafka" />
+  <img src="docs/badges/docker.svg" alt="Docker" />
   <br />
-  <img src="https://img.shields.io/badge/OpenTelemetry-Tracing-425CC7?logo=opentelemetry&logoColor=white" alt="OpenTelemetry" />
-  <img src="https://img.shields.io/badge/Jaeger-Tracing-66CFE3?logo=jaeger&logoColor=white" alt="Jaeger" />
-  <img src="https://img.shields.io/badge/Prometheus-Metrics-E6522C?logo=prometheus&logoColor=white" alt="Prometheus" />
-  <img src="https://img.shields.io/badge/Grafana-Dashboards-F46800?logo=grafana&logoColor=white" alt="Grafana" />
-  <img src="https://img.shields.io/badge/Elasticsearch-Logs-005571?logo=elasticsearch&logoColor=white" alt="Elasticsearch" />
-  <img src="https://img.shields.io/badge/Kibana-UI-E8488B?logo=kibana&logoColor=white" alt="Kibana" />
+  <img src="docs/badges/opentelemetry.svg" alt="OpenTelemetry" />
+  <img src="docs/badges/jaeger.svg" alt="Jaeger" />
+  <img src="docs/badges/prometheus.svg" alt="Prometheus" />
+  <img src="docs/badges/grafana.svg" alt="Grafana" />
+  <img src="docs/badges/elasticsearch.svg" alt="Elasticsearch" />
+  <img src="docs/badges/kibana.svg" alt="Kibana" />
 </p>
 
 Grask — объектное хранилище, которое можно развернуть на своём сервере. Приложения загружают и скачивают файлы через S3 API. Владелец решает, кто может читать каждый файл.
