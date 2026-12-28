@@ -13,12 +13,14 @@ import (
 )
 
 type UploadState struct {
-	DenyAfter, LoseResponses          int
-	FailQuota, FailPublish, FailAbort bool
-	Checks, Commits, Aborts, Refunds  int
-	Usage, Objects                    int64
-	OperationID, Subject, Bucket      string
-	published                         *pb.UploadResult
+	DenyAfter, LoseResponses                  int
+	BeginTimeout, CommitTimeout, AbortTimeout bool
+	Begins                                    int
+	FailQuota, FailPublish, FailAbort         bool
+	Checks, Commits, Aborts, Refunds          int
+	Usage, Objects                            int64
+	OperationID, Subject, Bucket              string
+	published                                 *pb.UploadResult
 }
 
 func (u *Upstream) registerUploads(registrar grpc.ServiceRegistrar) {
@@ -47,7 +49,15 @@ func (s *uploadServer) BeginUpload(ctx context.Context, r *pb.BeginUploadRequest
 	}
 	s.u.Lock()
 	defer s.u.Unlock()
-	s.u.Upload.OperationID = r.OperationId
+	a := &s.u.Upload
+	a.Begins++
+	if r.Object.GetOwnerId() != s.u.OwnerID || (a.BeginTimeout && a.Begins == 2 && a.OperationID != r.OperationId) {
+		return nil, status.Error(codes.InvalidArgument, "changed operation scope")
+	}
+	a.OperationID = r.OperationId
+	if a.BeginTimeout && a.Begins == 1 {
+		return nil, status.Error(codes.DeadlineExceeded, "begin response lost")
+	}
 	return &pb.UploadResult{}, nil
 }
 
@@ -66,6 +76,9 @@ func (s *uploadServer) CommitUpload(_ context.Context, r *pb.CommitUploadRequest
 	if a.published == nil {
 		a.published = &pb.UploadResult{Committed: true, Version: &pb.UploadVersion{VersionId: uuid.NewString(), ObjectId: uuid.NewString()}}
 	}
+	if a.CommitTimeout && a.Commits == 1 {
+		return nil, status.Error(codes.DeadlineExceeded, "commit response lost")
+	}
 	if a.Commits <= a.LoseResponses {
 		return nil, status.Error(codes.Unavailable, "response lost")
 	}
@@ -76,7 +89,13 @@ func (s *uploadServer) AbortUpload(_ context.Context, r *pb.AbortUploadRequest) 
 	defer s.u.Unlock()
 	a := &s.u.Upload
 	a.Aborts++
-	if a.FailAbort || a.OperationID != r.OperationId {
+	if r.OwnerId != s.u.OwnerID || a.OperationID != r.OperationId {
+		return nil, status.Error(codes.InvalidArgument, "wrong operation scope")
+	}
+	if a.AbortTimeout && a.Aborts == 1 {
+		return nil, status.Error(codes.DeadlineExceeded, "abort response lost")
+	}
+	if a.FailAbort {
 		return nil, status.Error(codes.Unavailable, "offline")
 	}
 	if a.published != nil {

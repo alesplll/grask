@@ -29,7 +29,7 @@ func (s *ObjectRepositorySuite) uploadRequests(size int64) (*pb.BeginUploadReque
 	object := proto.Clone(begin.GetObject()).(*pb.UploadObject)
 	object.SizeBytes = 10
 	object.Etag = "etag"
-	return begin, &pb.CommitUploadRequest{OperationId: operationID, Object: object}, &pb.AbortUploadRequest{OperationId: operationID}
+	return begin, &pb.CommitUploadRequest{OperationId: operationID, Object: object}, &pb.AbortUploadRequest{OperationId: operationID, OwnerId: s.ownerID()}
 }
 
 func (s *ObjectRepositorySuite) TestUploadCommitResponseCanBeRecovered() {

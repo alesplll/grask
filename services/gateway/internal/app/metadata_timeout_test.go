@@ -18,23 +18,26 @@ import (
 
 // METADATA_RPC_TIMEOUT must bound every Metadata call made for an ordinary request that has no deadline.
 func TestMetadataTimeoutThroughHTTP(t *testing.T) {
-	tests := []struct{ name, operation, method string }{
-		{name: "ResolveObjectAccess", operation: "ResolveObjectAccess", method: http.MethodPut},
-		{name: "BeginUpload", operation: "BeginUpload", method: http.MethodPut},
-		{name: "GetObjectMeta", operation: testkit.OpGetObjectMeta, method: http.MethodGet},
+	tests := []struct {
+		name, operation, method string
+		attempts                int
+	}{
+		{name: "ResolveObjectAccess", operation: "ResolveObjectAccess", method: http.MethodPut, attempts: 1},
+		{name: "BeginUpload", operation: "BeginUpload", method: http.MethodPut, attempts: 2},
+		{name: "GetObjectMeta", operation: testkit.OpGetObjectMeta, method: http.MethodGet, attempts: 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			upstream := testkit.New()
 			upstream.OwnerID = "88fee56a-11de-4e31-b528-2ac5d13c8603"
 			upstream.Seed("key", []byte("existing"))
-			released := make(chan struct{})
+			released := make(chan struct{}, tt.attempts)
 			upstream.OnMetadata = func(ctx context.Context, operation string) error {
 				if operation != tt.operation {
 					return nil
 				}
 				<-ctx.Done()
-				close(released)
+				released <- struct{}{}
 				return ctx.Err()
 			}
 			address := upstream.ListenTCP(t)
@@ -65,10 +68,12 @@ func TestMetadataTimeoutThroughHTTP(t *testing.T) {
 			defer response.Body.Close()
 			require.Equal(t, http.StatusGatewayTimeout, response.StatusCode)
 			require.Less(t, time.Since(start), 2*time.Second)
-			select {
-			case <-released:
-			case <-time.After(time.Second):
-				t.Fatal("Metadata handler survived its RPC deadline")
+			for range tt.attempts {
+				select {
+				case <-released:
+				case <-time.After(time.Second):
+					t.Fatal("expected one cancelled handler per RPC attempt")
+				}
 			}
 		})
 	}

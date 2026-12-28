@@ -126,8 +126,10 @@ func (x *CommitUploadRequest) GetObject() *UploadObject {
 }
 
 type AbortUploadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	// Required. The operation must belong to this owner.
+	OwnerId       string `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -165,6 +167,13 @@ func (*AbortUploadRequest) Descriptor() ([]byte, []int) {
 func (x *AbortUploadRequest) GetOperationId() string {
 	if x != nil {
 		return x.OperationId
+	}
+	return ""
+}
+
+func (x *AbortUploadRequest) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
 	}
 	return ""
 }
@@ -410,9 +419,10 @@ const file_upload_proto_rawDesc = "" +
 	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\"r\n" +
 	"\x13CommitUploadRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x128\n" +
-	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\"7\n" +
+	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\"R\n" +
 	"\x12AbortUploadRequest\x12!\n" +
-	"\foperation_id\x18\x01 \x01(\tR\voperationId\"\x83\x01\n" +
+	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x19\n" +
+	"\bowner_id\x18\x02 \x01(\tR\aownerId\"\x83\x01\n" +
 	"\fUploadResult\x12\x1c\n" +
 	"\tcommitted\x18\x01 \x01(\bR\tcommitted\x12\x18\n" +
 	"\aaborted\x18\x02 \x01(\bR\aaborted\x12;\n" +

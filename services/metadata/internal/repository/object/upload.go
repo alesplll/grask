@@ -2,8 +2,13 @@ package object
 
 import (
 	"context"
+	"errors"
 
 	"github.com/alesplll/grask/shared/pkg/go-kit/client/db"
+	pb "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v4"
+	"google.golang.org/protobuf/proto"
 )
 
 type UploadJournal struct{ DB db.DB }
@@ -16,32 +21,65 @@ type UploadOperation struct {
 	Aborted       bool
 }
 
-func (j UploadJournal) Begin(ctx context.Context, id, blobID string, request []byte) error {
-	_, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:Begin", QueryRaw: `
-INSERT INTO upload_operations (operation_id, blob_id, begin_request)
-VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`}, id, blobID, request)
+// UploadKey is scoped to PUT by the dedicated upload_operations table.
+type UploadKey struct {
+	OperationID string
+	OwnerID     string
+}
+
+// ScopeLegacy runs in the caller's transaction before looking up or inserting
+// an operation. Never infer the original owner from the caller or current bucket.
+func (j UploadJournal) ScopeLegacy(ctx context.Context, id string) error {
+	var raw []byte
+	err := j.DB.QueryRowContext(ctx, db.Query{Name: "upload_journal:LockLegacy", QueryRaw: `
+ SELECT begin_request FROM upload_operations
+ WHERE operation_id=$1 AND owner_id=$2 FOR UPDATE`}, id, uuid.Nil.String()).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var original pb.UploadObject
+	if err := proto.Unmarshal(raw, &original); err != nil {
+		return err
+	}
+	owner, err := uuid.Parse(original.GetOwnerId())
+	if err != nil || owner == uuid.Nil {
+		return errors.New("invalid owner in legacy upload")
+	}
+	_, err = j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:ScopeLegacy", QueryRaw: `
+ UPDATE upload_operations SET owner_id=$3 WHERE operation_id=$1 AND owner_id=$2`}, id, uuid.Nil.String(), owner.String())
 	return err
 }
 
-func (j UploadJournal) Lock(ctx context.Context, id string) (UploadOperation, error) {
+func (j UploadJournal) Begin(ctx context.Context, key UploadKey, blobID string, request []byte) error {
+	_, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:Begin", QueryRaw: `
+INSERT INTO upload_operations (operation_id, owner_id, blob_id, begin_request)
+VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`}, key.OperationID, key.OwnerID, blobID, request)
+	return err
+}
+
+func (j UploadJournal) Lock(ctx context.Context, key UploadKey) (UploadOperation, error) {
 	var operation UploadOperation
 	err := j.DB.QueryRowContext(ctx, db.Query{Name: "upload_journal:Lock", QueryRaw: `
 SELECT blob_id::text, begin_request, commit_request, version_result, aborted
-FROM upload_operations WHERE operation_id = $1 FOR UPDATE`}, id).Scan(
+FROM upload_operations WHERE operation_id = $1 AND owner_id = $2 FOR UPDATE`}, key.OperationID, key.OwnerID).Scan(
 		&operation.BlobID, &operation.BeginRequest, &operation.CommitRequest, &operation.VersionResult, &operation.Aborted,
 	)
 	return operation, err
 }
 
-func (j UploadJournal) Commit(ctx context.Context, id string, request, result []byte) error {
+func (j UploadJournal) Commit(ctx context.Context, key UploadKey, request, result []byte) error {
 	_, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:Commit", QueryRaw: `
-UPDATE upload_operations SET commit_request = $2, version_result = $3 WHERE operation_id = $1`}, id, request, result)
+UPDATE upload_operations SET commit_request = $3, version_result = $4
+WHERE operation_id = $1 AND owner_id = $2`}, key.OperationID, key.OwnerID, request, result)
 	return err
 }
 
-func (j UploadJournal) Abort(ctx context.Context, id string) error {
+func (j UploadJournal) Abort(ctx context.Context, key UploadKey) error {
 	_, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:Abort", QueryRaw: `
-UPDATE upload_operations SET aborted = true WHERE operation_id = $1`}, id)
+UPDATE upload_operations SET aborted = true WHERE operation_id = $1 AND owner_id = $2`}, key.OperationID, key.OwnerID)
 	return err
 }
 
@@ -50,13 +88,13 @@ UPDATE upload_operations SET aborted = true WHERE operation_id = $1`}, id)
 func (j UploadJournal) ExpirePending(ctx context.Context) error {
 	_, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:ExpirePending", QueryRaw: `
  WITH stale AS (
-   SELECT operation_id FROM upload_operations
+   SELECT blob_id FROM upload_operations
    WHERE NOT aborted AND version_result IS NULL
      AND created_at < now() - interval '24 hours'
    ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
  ), expired AS (
    UPDATE upload_operations u SET aborted = true FROM stale
-   WHERE u.operation_id=stale.operation_id RETURNING u.blob_id
+   WHERE u.blob_id=stale.blob_id RETURNING u.blob_id
  ), discarded AS (
    INSERT INTO registered_blobs(blob_id) SELECT blob_id FROM expired
    ON CONFLICT DO NOTHING RETURNING blob_id
