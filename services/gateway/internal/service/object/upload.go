@@ -46,9 +46,10 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 		ContentType: contentType, BucketId: s.BucketID, OwnerId: s.OwnerID,
 		ExpectedObjectId: s.ObjectID,
 	}
-	beginCtx, cancel := context.WithTimeout(ctx, u.timeout)
-	started, err := u.journal.BeginUpload(beginCtx, &pb.BeginUploadRequest{OperationId: s.OperationID, Object: object})
-	cancel()
+	begin := &pb.BeginUploadRequest{OperationId: s.OperationID, Object: object}
+	started, err := u.journalCall(ctx, func(call context.Context) (*pb.UploadResult, error) {
+		return u.journal.BeginUpload(call, begin)
+	})
 	if err != nil {
 		return model.PutResult{}, err
 	}
@@ -81,9 +82,10 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 		err = commitErr
 	}
 
-	abortCtx, stop := context.WithTimeout(cleanup, u.timeout)
-	outcome, abortErr := u.journal.AbortUpload(abortCtx, &pb.AbortUploadRequest{OperationId: s.OperationID})
-	stop()
+	abort := &pb.AbortUploadRequest{OperationId: s.OperationID, OwnerId: s.OwnerID}
+	outcome, abortErr := u.journalCall(cleanup, func(call context.Context) (*pb.UploadResult, error) {
+		return u.journal.AbortUpload(call, abort)
+	})
 	if abortErr == nil && outcome.GetCommitted() && !outcome.GetAborted() && outcome.GetVersion().GetVersionId() != "" && commitAttempted {
 		// A commit won the journal lock but its response was lost.
 		return model.PutResult{ETag: stored.ETag, VersionID: outcome.Version.VersionId}, nil
@@ -104,19 +106,28 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 }
 
 func (u *uploader) commit(ctx context.Context, req *pb.CommitUploadRequest) (string, error) {
+	result, err := u.journalCall(ctx, func(call context.Context) (*pb.UploadResult, error) {
+		return u.journal.CommitUpload(call, req)
+	})
+	if err != nil {
+		return "", err
+	}
+	if !result.GetCommitted() || result.GetAborted() || result.GetVersion().GetVersionId() == "" {
+		return "", status.Error(codes.FailedPrecondition, "upload was not committed")
+	}
+	return result.Version.VersionId, nil
+}
+
+// Retry only the journal RPC with its original request. A retry must never
+// reread the HTTP body or repeat the quota reservation or Storage write.
+func (u *uploader) journalCall(ctx context.Context, invoke func(context.Context) (*pb.UploadResult, error)) (*pb.UploadResult, error) {
 	for attempt := 0; ; attempt++ {
 		call, cancel := context.WithTimeout(ctx, u.timeout)
-		result, err := u.journal.CommitUpload(call, req)
+		result, err := invoke(call)
 		cancel()
-		if err == nil {
-			if result.GetCommitted() && !result.GetAborted() && result.GetVersion().GetVersionId() != "" {
-				return result.Version.VersionId, nil
-			}
-			return "", status.Error(codes.FailedPrecondition, "upload was not committed")
+		code := status.Code(err)
+		if attempt != 0 || ctx.Err() != nil || (code != codes.Unavailable && code != codes.DeadlineExceeded) {
+			return result, err
 		}
-		if attempt != 0 || (status.Code(err) != codes.Unavailable && status.Code(err) != codes.DeadlineExceeded) {
-			return "", err
-		}
-		// Only the journaled mutation is safe to repeat. Do not retry Store or CheckQuota.
 	}
 }

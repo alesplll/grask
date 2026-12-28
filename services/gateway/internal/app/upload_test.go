@@ -26,19 +26,23 @@ func TestSignedUploadTransaction(t *testing.T) {
 		status                           int
 		problem                          string
 		checks, commits, refunds, stores int
+		begins, aborts                   int
 		bytes, objects                   int64
 	}{
-		{name: "success", status: 200, checks: 1, commits: 1, stores: 1, bytes: 4, objects: 1, md5: "jXd/OF09/siBXSD3SWAm3A=="},
-		{name: "lost commit response", setup: testkit.UploadState{LoseResponses: 1}, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
-		{name: "abort observes prior commit", setup: testkit.UploadState{LoseResponses: 2}, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
-		{name: "unknown result retains reservation", setup: testkit.UploadState{LoseResponses: 2, FailAbort: true}, status: 503, problem: "ServiceUnavailable", checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
-		{name: "catalog rejected", setup: testkit.UploadState{FailPublish: true}, status: 502, problem: "InternalError", checks: 1, commits: 1, stores: 1, refunds: 1},
-		{name: "storage failed", storeFails: true, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1},
-		{name: "unavailable quota", setup: testkit.UploadState{FailQuota: true}, status: 503, problem: "ServiceUnavailable", checks: 1},
-		{name: "denied", setup: testkit.UploadState{DenyAfter: 1}, status: 507, problem: "QuotaExceeded", checks: 1},
-		{name: "chunked", chunked: true, status: 200, checks: 2, commits: 1, stores: 1, bytes: 4, objects: 1},
-		{name: "chunk denied", chunked: true, setup: testkit.UploadState{DenyAfter: 2}, status: 507, problem: "QuotaExceeded", checks: 2, refunds: 1},
-		{name: "bad checksum", md5: "1B2M2Y8AsgTpgAmY7PhCfg==", status: 400, problem: "BadDigest", checks: 1, refunds: 1},
+		{name: "success", begins: 1, status: 200, checks: 1, commits: 1, stores: 1, bytes: 4, objects: 1, md5: "jXd/OF09/siBXSD3SWAm3A=="},
+		{name: "begin timeout", setup: testkit.UploadState{BeginTimeout: true}, status: 200, begins: 2, checks: 1, commits: 1, stores: 1, bytes: 4, objects: 1},
+		{name: "timeout after commit", setup: testkit.UploadState{CommitTimeout: true}, begins: 1, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
+		{name: "timeout during abort", setup: testkit.UploadState{AbortTimeout: true}, storeFails: true, begins: 1, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1, aborts: 2},
+		{name: "lost commit response", setup: testkit.UploadState{LoseResponses: 1}, begins: 1, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
+		{name: "abort observes prior commit", setup: testkit.UploadState{LoseResponses: 2}, begins: 1, aborts: 1, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
+		{name: "unknown result retains reservation", setup: testkit.UploadState{LoseResponses: 2, FailAbort: true}, begins: 1, aborts: 2, status: 503, problem: "ServiceUnavailable", checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
+		{name: "catalog rejected", setup: testkit.UploadState{FailPublish: true}, begins: 1, aborts: 1, status: 502, problem: "InternalError", checks: 1, commits: 1, stores: 1, refunds: 1},
+		{name: "storage failed", storeFails: true, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1},
+		{name: "unavailable quota", setup: testkit.UploadState{FailQuota: true}, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 1},
+		{name: "denied", setup: testkit.UploadState{DenyAfter: 1}, begins: 1, aborts: 1, status: 507, problem: "QuotaExceeded", checks: 1},
+		{name: "chunked", chunked: true, begins: 1, status: 200, checks: 2, commits: 1, stores: 1, bytes: 4, objects: 1},
+		{name: "chunk denied", chunked: true, setup: testkit.UploadState{DenyAfter: 2}, begins: 1, aborts: 1, status: 507, problem: "QuotaExceeded", checks: 2, refunds: 1},
+		{name: "bad checksum", md5: "1B2M2Y8AsgTpgAmY7PhCfg==", begins: 1, aborts: 1, status: 400, problem: "BadDigest", checks: 1, refunds: 1},
 		{name: "invalid checksum", md5: "invalid", status: 400, problem: "InvalidDigest"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -71,6 +75,8 @@ func TestSignedUploadTransaction(t *testing.T) {
 			if state.OperationID != "" {
 				require.Equal(t, state.OperationID, rec.Header().Get("X-Grask-Operation-Id"))
 			}
+			require.Equal(t, tt.begins, state.Begins)
+			require.Equal(t, tt.aborts, state.Aborts)
 			require.Equal(t, tt.stores, u.StoreCount)
 			require.Equal(t, tt.checks, state.Checks)
 			require.Equal(t, tt.commits, state.Commits)

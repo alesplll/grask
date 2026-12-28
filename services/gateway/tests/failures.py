@@ -62,6 +62,15 @@ def outage(service, owner, guest, obj):
     assert recovered["Body"].read() == b"payload"
 
 
+def rejected_rpc(method, request, expected):
+    try:
+        method(request, timeout=5)
+    except grpc.RpcError as exc:
+        assert exc.code() == expected, exc
+        return
+    raise AssertionError(f"expected {expected}")
+
+
 def lost_response(owner, obj):
     # Drop a real successful response at the transport boundary before SDK parsing.
     transport = owner._endpoint.http_session
@@ -101,11 +110,23 @@ def lost_response(owner, obj):
         assert result.version.version_id == version == entry.version_id
         assert result.version.object_id == entry.object_id
         assert journal.CommitUpload(request, timeout=5) == result
+        changed = upload.CommitUploadRequest()
+        changed.CopyFrom(request)
+        changed.object.key += "-changed"
+        rejected_rpc(journal.CommitUpload, changed, grpc.StatusCode.ALREADY_EXISTS)
+        rejected_rpc(journal.AbortUpload, upload.AbortUploadRequest(
+            operation_id=operation, owner_id=str(uuid4())), grpc.StatusCode.NOT_FOUND)
+        rejected_rpc(journal.AbortUpload, upload.AbortUploadRequest(
+            operation_id=operation), grpc.StatusCode.INVALID_ARGUMENT)
+        assert journal.AbortUpload(upload.AbortUploadRequest(
+            operation_id=operation, owner_id=bucket.owner_id), timeout=5) == result
         retry = owner.put_object(**obj, Body=b"payload")
+        assert retry["ResponseMetadata"]["HTTPHeaders"]["x-grask-operation-id"] != operation
         assert retry["VersionId"] != version
         assert owner.head_object(**obj)["VersionId"] == retry["VersionId"]
         assert journal.CommitUpload(request, timeout=5) == result
-    print("PASS lost response, replay of CommitUpload and independent PUT")
+        assert owner.head_object(**obj)["VersionId"] == retry["VersionId"]
+    print("PASS lost response, scoped replay, conflicts and independent PUT")
 
 
 def run():
