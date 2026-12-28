@@ -74,9 +74,11 @@ func (x *BeginUploadRequest) GetObject() *UploadObject {
 }
 
 type CommitUploadRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperationId   string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
-	Object        *UploadObject          `protobuf:"bytes,2,opt,name=object,proto3" json:"object,omitempty"`
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	Object      *UploadObject          `protobuf:"bytes,2,opt,name=object,proto3" json:"object,omitempty"`
+	// Required for new uploads. Copy from BeginUpload.
+	VersionId     string `protobuf:"bytes,3,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -125,11 +127,20 @@ func (x *CommitUploadRequest) GetObject() *UploadObject {
 	return nil
 }
 
+func (x *CommitUploadRequest) GetVersionId() string {
+	if x != nil {
+		return x.VersionId
+	}
+	return ""
+}
+
 type AbortUploadRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	OperationId string                 `protobuf:"bytes,1,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
 	// Required. The operation must belong to this owner.
-	OwnerId       string `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	OwnerId string `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	// Required for new uploads. Copy from BeginUpload.
+	VersionId     string `protobuf:"bytes,3,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -178,11 +189,19 @@ func (x *AbortUploadRequest) GetOwnerId() string {
 	return ""
 }
 
+func (x *AbortUploadRequest) GetVersionId() string {
+	if x != nil {
+		return x.VersionId
+	}
+	return ""
+}
+
 type UploadResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Committed     bool                   `protobuf:"varint,1,opt,name=committed,proto3" json:"committed,omitempty"`
-	Aborted       bool                   `protobuf:"varint,2,opt,name=aborted,proto3" json:"aborted,omitempty"`
-	Version       *UploadVersion         `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Committed bool                   `protobuf:"varint,1,opt,name=committed,proto3" json:"committed,omitempty"`
+	Aborted   bool                   `protobuf:"varint,2,opt,name=aborted,proto3" json:"aborted,omitempty"`
+	// Reservation while pending, published version when committed, absent on abort.
+	Version       *UploadVersion `protobuf:"bytes,3,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -250,7 +269,7 @@ type UploadObject struct {
 	ContentType string `protobuf:"bytes,6,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
 	BucketId    string `protobuf:"bytes,7,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	OwnerId     string `protobuf:"bytes,8,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
-	// Empty requires an absent key at publication.
+	// Empty requires an absent key at reservation.
 	ExpectedObjectId string `protobuf:"bytes,9,opt,name=expected_object_id,json=expectedObjectId,proto3" json:"expected_object_id,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
@@ -416,13 +435,17 @@ const file_upload_proto_rawDesc = "" +
 	"\fupload.proto\x12\x12opens3.metadata.v1\"q\n" +
 	"\x12BeginUploadRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x128\n" +
-	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\"r\n" +
+	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\"\x91\x01\n" +
 	"\x13CommitUploadRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x128\n" +
-	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\"R\n" +
+	"\x06object\x18\x02 \x01(\v2 .opens3.metadata.v1.UploadObjectR\x06object\x12\x1d\n" +
+	"\n" +
+	"version_id\x18\x03 \x01(\tR\tversionId\"q\n" +
 	"\x12AbortUploadRequest\x12!\n" +
 	"\foperation_id\x18\x01 \x01(\tR\voperationId\x12\x19\n" +
-	"\bowner_id\x18\x02 \x01(\tR\aownerId\"\x83\x01\n" +
+	"\bowner_id\x18\x02 \x01(\tR\aownerId\x12\x1d\n" +
+	"\n" +
+	"version_id\x18\x03 \x01(\tR\tversionId\"\x83\x01\n" +
 	"\fUploadResult\x12\x1c\n" +
 	"\tcommitted\x18\x01 \x01(\bR\tcommitted\x12\x18\n" +
 	"\aaborted\x18\x02 \x01(\bR\aaborted\x12;\n" +

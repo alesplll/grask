@@ -53,7 +53,8 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 	if err != nil {
 		return model.PutResult{}, err
 	}
-	if started == nil || started.Committed || started.Aborted {
+	versionID := started.GetVersion().GetVersionId()
+	if versionID == "" || started.GetCommitted() || started.GetAborted() {
 		return model.PutResult{}, status.Error(codes.FailedPrecondition, "operation already finished")
 	}
 
@@ -75,18 +76,18 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 	commitAttempted := err == nil
 	if commitAttempted {
 		object.SizeBytes, object.Etag = stored.Size, stored.ETag
-		result, commitErr := u.commit(cleanup, &pb.CommitUploadRequest{OperationId: s.OperationID, Object: object})
+		result, commitErr := u.commit(cleanup, &pb.CommitUploadRequest{VersionId: versionID, OperationId: s.OperationID, Object: object})
 		if commitErr == nil {
 			return model.PutResult{ETag: stored.ETag, VersionID: result}, nil
 		}
 		err = commitErr
 	}
 
-	abort := &pb.AbortUploadRequest{OperationId: s.OperationID, OwnerId: s.OwnerID}
+	abort := &pb.AbortUploadRequest{VersionId: versionID, OperationId: s.OperationID, OwnerId: s.OwnerID}
 	outcome, abortErr := u.journalCall(cleanup, func(call context.Context) (*pb.UploadResult, error) {
 		return u.journal.AbortUpload(call, abort)
 	})
-	if abortErr == nil && outcome.GetCommitted() && !outcome.GetAborted() && outcome.GetVersion().GetVersionId() != "" && commitAttempted {
+	if abortErr == nil && outcome.GetCommitted() && !outcome.GetAborted() && outcome.GetVersion().GetVersionId() == versionID && commitAttempted && status.Code(err) != codes.AlreadyExists {
 		// A commit won the journal lock but its response was lost.
 		return model.PutResult{ETag: stored.ETag, VersionID: outcome.Version.VersionId}, nil
 	}
@@ -112,7 +113,7 @@ func (u *uploader) commit(ctx context.Context, req *pb.CommitUploadRequest) (str
 	if err != nil {
 		return "", err
 	}
-	if !result.GetCommitted() || result.GetAborted() || result.GetVersion().GetVersionId() == "" {
+	if !result.GetCommitted() || result.GetAborted() || result.GetVersion().GetVersionId() != req.VersionId {
 		return "", status.Error(codes.FailedPrecondition, "upload was not committed")
 	}
 	return result.Version.VersionId, nil

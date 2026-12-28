@@ -2,6 +2,9 @@
 
 import json
 import logging
+import os
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -20,6 +23,7 @@ def canonical_id(value: object) -> str:
 
 @dataclass(frozen=True)
 class Deletion:
+    event_id: str
     generation: str
     version_id: str | None
     blob_id: str | None
@@ -30,7 +34,7 @@ class Deletion:
         data = json.loads(raw)
         if not isinstance(data, dict):
             raise ValueError("invalid deletion")
-        canonical_id(data.get("event_id"))
+        event_id = canonical_id(data.get("event_id"))
         generation = canonical_id(data.get("generation"))
         if (
             generation != data.get("object_id")
@@ -47,10 +51,34 @@ class Deletion:
             canonical_id(version)
         elif not data["retire_object"]:
             raise ValueError("empty cleanup command")
-        return cls(generation, version, blob, data["retire_object"])
+        return cls(event_id, generation, version, blob, data["retire_object"])
 
 
-def process(consumer, message, handler):
+class Inbox:
+    """One local receipt database per cleanup consumer group."""
+
+    def __init__(self, path: str):
+        self.db = sqlite3.connect(path, isolation_level=None, timeout=30)
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS completed(event_id TEXT PRIMARY KEY)"
+        )
+
+    def close(self):
+        self.db.close()
+
+    def apply(self, command: Deletion, handler):
+        # Serialize duplicate deliveries on this volume. If the process dies
+        # after the external effect but before COMMIT, replay is safe by UUID.
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            receipt = self.db.execute(
+                "INSERT OR IGNORE INTO completed VALUES (?)", (command.event_id,)
+            )
+            if receipt.rowcount:
+                handler(command)
+
+
+def process(consumer, message, handler, inbox: Inbox):
     try:
         command = Deletion.parse(message.value() or b"")
     except ValueError:
@@ -59,7 +87,7 @@ def process(consumer, message, handler):
             "Ignoring unsafe deletion at %s:%s", message.partition(), message.offset()
         )
     else:
-        handler(command)
+        inbox.apply(command, handler)
         log.info("Processed deletion at %s:%s", message.partition(), message.offset())
     # No later offset may be committed if the downstream operation failed.
     for partition in consumer.commit(message=message, asynchronous=False) or []:
@@ -80,12 +108,14 @@ def consume(servers: str, topic: str, target: str, handler) -> None:
     )
     consumer.subscribe([topic])
     try:
-        while True:
-            msg = consumer.poll(1)
-            if msg is None:
-                continue
-            if msg.error():
-                raise KafkaException(msg.error())
-            process(consumer, msg, handler)
+        path = os.path.join(os.getenv("CLEANUP_STATE_DIR", "."), f"{target}.sqlite3")
+        with closing(Inbox(path)) as inbox:
+            while True:
+                msg = consumer.poll(1)
+                if msg is None:
+                    continue
+                if msg.error():
+                    raise KafkaException(msg.error())
+                process(consumer, msg, handler, inbox)
     finally:
         consumer.close()

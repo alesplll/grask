@@ -55,19 +55,22 @@ class UploadServiceServicer(object):
     """Missing associated documentation comment in .proto file."""
 
     def BeginUpload(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Reserves a hidden version. Replays return the original reservation or terminal result.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def CommitUpload(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Only after Storage confirms durable, readable bytes. Success makes this version visible.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def AbortUpload(self, request, context):
-        """Missing associated documentation comment in .proto file."""
+        """Cancels only this reservation. A prior commit wins.
+        """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')

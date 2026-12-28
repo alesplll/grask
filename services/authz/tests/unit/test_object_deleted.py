@@ -5,7 +5,14 @@ from uuid import uuid4
 import pytest
 
 from entrypoints.object_cleanup import delete_blob, remove_grants
-from internal.repositories.kafka.object_deleted import Deletion, process
+from internal.repositories.kafka.object_deleted import Deletion, Inbox, process
+
+
+@pytest.fixture
+def inbox():
+    receipts = Inbox(":memory:")
+    yield receipts
+    receipts.close()
 
 
 def command():
@@ -31,23 +38,23 @@ def command():
         dict(event_id=None),
     ],
 )
-def test_unsafe_command_cannot_delete(changes):
+def test_unsafe_command_cannot_delete(changes, inbox):
     handler, consumer, msg = MagicMock(), MagicMock(), MagicMock()
     msg.value.return_value = json.dumps(command() | changes).encode()
-    process(consumer, msg, handler)
+    process(consumer, msg, handler, inbox)
     handler.assert_not_called()
     consumer.commit.assert_called_once_with(message=msg, asynchronous=False)
 
 
-def test_failed_delete_is_replayed_before_ack():
+def test_failed_delete_is_replayed_before_ack(inbox):
     consumer, msg, storage = MagicMock(), MagicMock(), MagicMock()
     msg.value.return_value = json.dumps(command()).encode()
     storage.DeleteObject.return_value.success = False
     with pytest.raises(RuntimeError):
-        process(consumer, msg, lambda event: delete_blob(storage, event))
+        process(consumer, msg, lambda event: delete_blob(storage, event), inbox)
     consumer.commit.assert_not_called()
     storage.DeleteObject.return_value.success = True
-    process(consumer, msg, lambda event: delete_blob(storage, event))
+    process(consumer, msg, lambda event: delete_blob(storage, event), inbox)
     consumer.commit.assert_called_once_with(message=msg, asynchronous=False)
 
 

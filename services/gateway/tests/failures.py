@@ -14,7 +14,7 @@ from botocore.exceptions import ClientError, ConnectionClosedError
 
 from shared.pkg.py.metadata.v1 import metadata_pb2 as meta, metadata_pb2_grpc
 from shared.pkg.py.metadata.v1 import upload_pb2 as upload, upload_pb2_grpc
-from s3 import ENDPOINT, client, signed
+from s3 import ENDPOINT, client, denied, listed_keys, signed
 
 
 def wait_ready():
@@ -101,7 +101,7 @@ def lost_response(owner, obj):
         bucket = catalog.HeadBucket(meta.HeadBucketRequest(bucket_name=obj["Bucket"]), timeout=5)
         entry = catalog.GetObjectMeta(meta.GetObjectMetaRequest(
             bucket_name=obj["Bucket"], key=obj["Key"]), timeout=5)
-        request = upload.CommitUploadRequest(operation_id=operation, object=upload.UploadObject(
+        request = upload.CommitUploadRequest(operation_id=operation, version_id=version, object=upload.UploadObject(
             bucket_name=obj["Bucket"], key=obj["Key"], bucket_id=bucket.bucket_id,
             owner_id=bucket.owner_id, blob_id=entry.blob_id, size_bytes=entry.size_bytes,
             etag=entry.etag, content_type=entry.content_type))
@@ -119,7 +119,7 @@ def lost_response(owner, obj):
         rejected_rpc(journal.AbortUpload, upload.AbortUploadRequest(
             operation_id=operation), grpc.StatusCode.INVALID_ARGUMENT)
         assert journal.AbortUpload(upload.AbortUploadRequest(
-            operation_id=operation, owner_id=bucket.owner_id), timeout=5) == result
+            operation_id=operation, version_id=version, owner_id=bucket.owner_id), timeout=5) == result
         retry = owner.put_object(**obj, Body=b"payload")
         assert retry["ResponseMetadata"]["HTTPHeaders"]["x-grask-operation-id"] != operation
         assert retry["VersionId"] != version
@@ -129,6 +129,41 @@ def lost_response(owner, obj):
     print("PASS lost response, scoped replay, conflicts and independent PUT")
 
 
+def pending_visibility(owner, obj):
+    with grpc.insecure_channel(os.environ["METADATA_GRPC_ADDR"]) as channel:
+        catalog = metadata_pb2_grpc.MetadataServiceStub(channel)
+        journal = upload_pb2_grpc.UploadServiceStub(channel)
+        bucket = catalog.HeadBucket(meta.HeadBucketRequest(bucket_name=obj["Bucket"]), timeout=5)
+        previous = owner.head_object(**obj)
+        for overwrite in (False, True):
+            key = obj["Key"] if overwrite else "not-yet-published"
+            target = dict(Bucket=obj["Bucket"], Key=key)
+            generation = previous["ResponseMetadata"]["HTTPHeaders"]["x-grask-object-id"] if overwrite else ""
+            begin = upload.BeginUploadRequest(operation_id=str(uuid4()), object=upload.UploadObject(
+                bucket_name=obj["Bucket"], key=key, bucket_id=bucket.bucket_id,
+                owner_id=bucket.owner_id, blob_id=str(uuid4()), size_bytes=-1,
+                expected_object_id=generation))
+            pending = journal.BeginUpload(begin, timeout=5)
+            assert pending.version.version_id and not pending.committed and not pending.aborted
+            assert journal.BeginUpload(begin, timeout=5) == pending
+            denied(owner.put_object, target, "OperationAborted", Body=b"concurrent")
+            denied(owner.get_object, target, "NoSuchVersion", VersionId=pending.version.version_id)
+            if overwrite:
+                assert owner.head_object(**target)["VersionId"] == previous["VersionId"]
+                assert owner.get_object(**target)["Body"].read() == b"payload"
+            else:
+                denied(owner.get_object, target, "NoSuchKey")
+                denied(owner.head_object, target, "404")
+            assert listed_keys(owner.list_objects_v2(Bucket=obj["Bucket"])) == [obj["Key"]]
+            abort = upload.AbortUploadRequest(operation_id=begin.operation_id,
+                                               owner_id=bucket.owner_id, version_id=str(uuid4()))
+            rejected_rpc(journal.AbortUpload, abort, grpc.StatusCode.ALREADY_EXISTS)
+            abort.version_id = pending.version.version_id
+            assert journal.AbortUpload(abort, timeout=5).aborted
+            assert owner.head_object(**obj)["VersionId"] == previous["VersionId"]
+    print("PASS pending GET/HEAD/LIST, exact abort and overwrite visibility")
+
+
 def run():
     admin, reader = json.loads(Path(".gateway.env").read_text().split("=", 1)[1].strip().strip("'"))
     owner, guest = client(admin), client(reader)
@@ -136,6 +171,7 @@ def run():
     obj = dict(Bucket=bucket, Key="object")
     owner.create_bucket(Bucket=bucket)
     lost_response(owner, obj)
+    pending_visibility(owner, obj)
     oid = owner.head_object(**obj)["ResponseMetadata"]["HTTPHeaders"]["x-grask-object-id"]
     grant = f"/_grask/grants/{oid}/{reader['user']}"
     signed(admin, "PUT", grant, 204)
@@ -146,6 +182,9 @@ def run():
     owner.delete_object(**obj)
     owner.delete_bucket(Bucket=bucket)
     print("PASS dependency outages and recovery")
+    with Path(__file__).with_name("cleanup_replay.py").open("rb") as script:
+        subprocess.run(["docker", "compose", "exec", "-T", "storage-cleanup", "python", "-"],
+                       stdin=script, check=True)
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cupload.proto\x12\x12opens3.metadata.v1\"\\\n\x12\x42\x65ginUploadRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x30\n\x06object\x18\x02 \x01(\x0b\x32 .opens3.metadata.v1.UploadObject\"]\n\x13\x43ommitUploadRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x30\n\x06object\x18\x02 \x01(\x0b\x32 .opens3.metadata.v1.UploadObject\"<\n\x12\x41\x62ortUploadRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x10\n\x08owner_id\x18\x02 \x01(\t\"f\n\x0cUploadResult\x12\x11\n\tcommitted\x18\x01 \x01(\x08\x12\x0f\n\x07\x61\x62orted\x18\x02 \x01(\x08\x12\x32\n\x07version\x18\x03 \x01(\x0b\x32!.opens3.metadata.v1.UploadVersion\"\xba\x01\n\x0cUploadObject\x12\x13\n\x0b\x62ucket_name\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x0f\n\x07\x62lob_id\x18\x03 \x01(\t\x12\x12\n\nsize_bytes\x18\x04 \x01(\x03\x12\x0c\n\x04\x65tag\x18\x05 \x01(\t\x12\x14\n\x0c\x63ontent_type\x18\x06 \x01(\t\x12\x11\n\tbucket_id\x18\x07 \x01(\t\x12\x10\n\x08owner_id\x18\x08 \x01(\t\x12\x1a\n\x12\x65xpected_object_id\x18\t \x01(\t\"J\n\rUploadVersion\x12\x11\n\tobject_id\x18\x01 \x01(\t\x12\x12\n\nversion_id\x18\x02 \x01(\t\x12\x12\n\ncreated_at\x18\x03 \x01(\x03\x32\x9c\x02\n\rUploadService\x12W\n\x0b\x42\x65ginUpload\x12&.opens3.metadata.v1.BeginUploadRequest\x1a .opens3.metadata.v1.UploadResult\x12Y\n\x0c\x43ommitUpload\x12\'.opens3.metadata.v1.CommitUploadRequest\x1a .opens3.metadata.v1.UploadResult\x12W\n\x0b\x41\x62ortUpload\x12&.opens3.metadata.v1.AbortUploadRequest\x1a .opens3.metadata.v1.UploadResultB@Z>github.com/alesplll/grask/shared/pkg/go/metadata/v1;metadatav1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x0cupload.proto\x12\x12opens3.metadata.v1\"\\\n\x12\x42\x65ginUploadRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x30\n\x06object\x18\x02 \x01(\x0b\x32 .opens3.metadata.v1.UploadObject\"q\n\x13\x43ommitUploadRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x30\n\x06object\x18\x02 \x01(\x0b\x32 .opens3.metadata.v1.UploadObject\x12\x12\n\nversion_id\x18\x03 \x01(\t\"P\n\x12\x41\x62ortUploadRequest\x12\x14\n\x0coperation_id\x18\x01 \x01(\t\x12\x10\n\x08owner_id\x18\x02 \x01(\t\x12\x12\n\nversion_id\x18\x03 \x01(\t\"f\n\x0cUploadResult\x12\x11\n\tcommitted\x18\x01 \x01(\x08\x12\x0f\n\x07\x61\x62orted\x18\x02 \x01(\x08\x12\x32\n\x07version\x18\x03 \x01(\x0b\x32!.opens3.metadata.v1.UploadVersion\"\xba\x01\n\x0cUploadObject\x12\x13\n\x0b\x62ucket_name\x18\x01 \x01(\t\x12\x0b\n\x03key\x18\x02 \x01(\t\x12\x0f\n\x07\x62lob_id\x18\x03 \x01(\t\x12\x12\n\nsize_bytes\x18\x04 \x01(\x03\x12\x0c\n\x04\x65tag\x18\x05 \x01(\t\x12\x14\n\x0c\x63ontent_type\x18\x06 \x01(\t\x12\x11\n\tbucket_id\x18\x07 \x01(\t\x12\x10\n\x08owner_id\x18\x08 \x01(\t\x12\x1a\n\x12\x65xpected_object_id\x18\t \x01(\t\"J\n\rUploadVersion\x12\x11\n\tobject_id\x18\x01 \x01(\t\x12\x12\n\nversion_id\x18\x02 \x01(\t\x12\x12\n\ncreated_at\x18\x03 \x01(\x03\x32\x9c\x02\n\rUploadService\x12W\n\x0b\x42\x65ginUpload\x12&.opens3.metadata.v1.BeginUploadRequest\x1a .opens3.metadata.v1.UploadResult\x12Y\n\x0c\x43ommitUpload\x12\'.opens3.metadata.v1.CommitUploadRequest\x1a .opens3.metadata.v1.UploadResult\x12W\n\x0b\x41\x62ortUpload\x12&.opens3.metadata.v1.AbortUploadRequest\x1a .opens3.metadata.v1.UploadResultB@Z>github.com/alesplll/grask/shared/pkg/go/metadata/v1;metadatav1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -35,15 +35,15 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_BEGINUPLOADREQUEST']._serialized_start=36
   _globals['_BEGINUPLOADREQUEST']._serialized_end=128
   _globals['_COMMITUPLOADREQUEST']._serialized_start=130
-  _globals['_COMMITUPLOADREQUEST']._serialized_end=223
-  _globals['_ABORTUPLOADREQUEST']._serialized_start=225
-  _globals['_ABORTUPLOADREQUEST']._serialized_end=285
-  _globals['_UPLOADRESULT']._serialized_start=287
-  _globals['_UPLOADRESULT']._serialized_end=389
-  _globals['_UPLOADOBJECT']._serialized_start=392
-  _globals['_UPLOADOBJECT']._serialized_end=578
-  _globals['_UPLOADVERSION']._serialized_start=580
-  _globals['_UPLOADVERSION']._serialized_end=654
-  _globals['_UPLOADSERVICE']._serialized_start=657
-  _globals['_UPLOADSERVICE']._serialized_end=941
+  _globals['_COMMITUPLOADREQUEST']._serialized_end=243
+  _globals['_ABORTUPLOADREQUEST']._serialized_start=245
+  _globals['_ABORTUPLOADREQUEST']._serialized_end=325
+  _globals['_UPLOADRESULT']._serialized_start=327
+  _globals['_UPLOADRESULT']._serialized_end=429
+  _globals['_UPLOADOBJECT']._serialized_start=432
+  _globals['_UPLOADOBJECT']._serialized_end=618
+  _globals['_UPLOADVERSION']._serialized_start=620
+  _globals['_UPLOADVERSION']._serialized_end=694
+  _globals['_UPLOADSERVICE']._serialized_start=697
+  _globals['_UPLOADSERVICE']._serialized_end=981
 # @@protoc_insertion_point(module_scope)

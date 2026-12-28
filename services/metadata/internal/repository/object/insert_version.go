@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	domainerrors "github.com/alesplll/grask/services/metadata/internal/errors/domain_errors"
 	"github.com/alesplll/grask/services/metadata/internal/model"
 	"github.com/alesplll/grask/shared/pkg/go-kit/client/db"
 )
@@ -17,13 +18,16 @@ func (r *repo) InsertVersion(ctx context.Context, objectID, blobID string, sizeB
 	// Callers must keep both statements in the surrounding transaction.
 	lockQuery := db.Query{
 		Name:     "object_repository:LockObjectForVersionInsert",
-		QueryRaw: "SELECT id FROM objects WHERE id = $1 FOR UPDATE",
+		QueryRaw: "SELECT pending_version_id IS NOT NULL FROM objects WHERE id = $1 FOR UPDATE",
 	}
-	var lockedObjectID string
-	if err := r.db.DB().QueryRowContext(ctx, lockQuery, objectID).Scan(&lockedObjectID); err != nil {
+	var busy bool
+	if err := r.db.DB().QueryRowContext(ctx, lockQuery, objectID).Scan(&busy); err != nil {
 		return "", time.Time{}, err
 	}
 
+	if busy {
+		return "", time.Time{}, domainerrors.ErrObjectBusy
+	}
 	query := `
 WITH reservation AS (INSERT INTO registered_blobs(blob_id) VALUES ($2))
 INSERT INTO versions (

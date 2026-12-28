@@ -6,7 +6,6 @@ import (
 	domainerrors "github.com/alesplll/grask/services/metadata/internal/errors/domain_errors"
 	metadatahandler "github.com/alesplll/grask/services/metadata/internal/handler/metadata"
 	objectrepo "github.com/alesplll/grask/services/metadata/internal/repository/object"
-	objectservice "github.com/alesplll/grask/services/metadata/internal/service/object"
 	"github.com/alesplll/grask/shared/pkg/go-kit/client/db/transaction"
 	pb "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
 	"google.golang.org/protobuf/proto"
@@ -14,9 +13,7 @@ import (
 
 func (s *ObjectRepositorySuite) uploadHandler() pb.UploadServiceServer {
 	tx := transaction.NewTransactionManager(s.client.DB())
-	access := objectservice.AccessService{Catalog: objectrepo.AccessRepository{DB: s.client.DB()}, Tx: tx, Objects: s.repo}
-	objects := objectservice.NewService(s.repo, tx, nil, nil)
-	return metadatahandler.NewUploadHandler(s.client.DB(), tx, s.repo, metadatahandler.NewHandler(nil, objects, access))
+	return metadatahandler.NewUploadHandler(s.client.DB(), tx)
 }
 
 func (s *ObjectRepositorySuite) uploadRequests(size int64) (*pb.BeginUploadRequest, *pb.CommitUploadRequest, *pb.AbortUploadRequest) {
@@ -38,9 +35,10 @@ func (s *ObjectRepositorySuite) TestUploadCommitResponseCanBeRecovered() {
 	upload := s.uploadHandler()
 	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
 	s.False(pending.GetCommitted())
 	s.False(pending.GetAborted())
-	s.Equal(int64(0), s.MustCount("versions"))
+	s.Equal(int64(1), s.MustCountWhere("versions", "state='pending'"))
 
 	first, err := upload.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
@@ -73,8 +71,9 @@ func (s *ObjectRepositorySuite) TestUploadAbortSchedulesOneCleanup() {
 	ctx := s.Context()
 	begin, commit, abort := s.uploadRequests(10)
 	upload := s.uploadHandler()
-	_, err := upload.BeginUpload(ctx, begin)
+	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
 
 	different := proto.Clone(begin).(*pb.BeginUploadRequest)
 	different.Object.Key = "other"
@@ -107,8 +106,9 @@ func (s *ObjectRepositorySuite) TestUploadGenerationChangeLeavesAbortableOperati
 	ctx := s.Context()
 	begin, commit, abort := s.uploadRequests(10)
 	upload := s.uploadHandler()
-	_, err := upload.BeginUpload(ctx, begin)
+	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
 
 	s.mustRecreateObject(s.objectID("replacement"), s.bucketID(), "key", nil, "active")
 	_, err = upload.CommitUpload(ctx, commit)
@@ -126,8 +126,9 @@ func (s *ObjectRepositorySuite) TestUploadCommitAndAbortSerialize() {
 	ctx := s.Context()
 	begin, commit, abort := s.uploadRequests(10)
 	upload := s.uploadHandler()
-	_, err := upload.BeginUpload(ctx, begin)
+	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
 
 	type outcome struct {
 		result *pb.UploadResult
@@ -159,10 +160,11 @@ func (s *ObjectRepositorySuite) TestUploadCommitAndAbortSerialize() {
 
 func (s *ObjectRepositorySuite) TestUploadExpirationFencesDelayedCommit() {
 	ctx := s.Context()
-	begin, commit, _ := s.uploadRequests(10)
+	begin, commit, abort := s.uploadRequests(10)
 	upload := s.uploadHandler()
-	_, err := upload.BeginUpload(ctx, begin)
+	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
 	journal := objectrepo.UploadJournal{DB: s.client.DB()}
 	s.Require().NoError(journal.ExpirePending(ctx))
 	s.Zero(s.MustCount("object_delete_outbox"))
@@ -174,4 +176,75 @@ func (s *ObjectRepositorySuite) TestUploadExpirationFencesDelayedCommit() {
 	s.True(result.GetAborted())
 	s.Zero(s.MustCount("versions"))
 	s.Equal(int64(1), s.MustCountWhere("object_delete_outbox", "blob_id=$1 AND NOT retire_object", begin.Object.BlobId))
+}
+
+func (s *ObjectRepositorySuite) TestUploadOverwriteAbortPreservesCurrentAndFencesStaleCommands() {
+	ctx := s.Context()
+	begin, commit, abort := s.uploadRequests(10)
+	server := s.uploadHandler()
+	first, err := server.BeginUpload(ctx, begin)
+	s.Require().NoError(err)
+	commit.VersionId = first.Version.VersionId
+	published, err := server.CommitUpload(ctx, commit)
+	s.Require().NoError(err)
+	s.True(proto.Equal(first.Version, published.Version))
+
+	begin.OperationId = s.FixtureUUID(s.T().Name(), "overwrite")
+	begin.Object.ExpectedObjectId = first.Version.ObjectId
+	begin.Object.BlobId = s.blobID("replacement")
+	pending, err := server.BeginUpload(ctx, begin)
+	s.Require().NoError(err)
+	s.Equal(int64(1), s.MustCountWhere("objects", "current_version_id=$1 AND pending_version_id=$2", first.Version.VersionId, pending.Version.VersionId))
+	_, err = s.repo.GetMeta(ctx, s.bucketName(), "key", pending.Version.VersionId)
+	s.ErrorIs(err, domainerrors.ErrObjectNotFound)
+	_, err = s.repo.Delete(ctx, s.bucketName(), "key", "")
+	s.ErrorIs(err, domainerrors.ErrObjectBusy)
+	_, _, err = s.repo.InsertVersion(ctx, first.Version.ObjectId, s.blobID("legacy"), 1, "tag", "text/plain")
+	s.ErrorIs(err, domainerrors.ErrObjectBusy)
+	competitor := proto.Clone(begin).(*pb.BeginUploadRequest)
+	competitor.OperationId = s.FixtureUUID(s.T().Name(), "competitor")
+	competitor.Object.BlobId = s.blobID("competitor")
+	_, err = server.BeginUpload(ctx, competitor)
+	s.ErrorIs(err, domainerrors.ErrObjectBusy)
+	s.Equal(int64(2), s.MustCount("upload_operations"))
+
+	commit.OperationId, abort.OperationId = begin.OperationId, begin.OperationId
+	commit.Object = proto.Clone(begin.Object).(*pb.UploadObject)
+	commit.Object.Etag = "replacement"
+	for _, wrong := range []string{"", first.Version.VersionId} {
+		abort.VersionId, commit.VersionId = wrong, wrong
+		_, err = server.AbortUpload(ctx, abort)
+		s.Require().Error(err)
+		_, err = server.CommitUpload(ctx, commit)
+		s.Require().Error(err)
+	}
+	s.Zero(s.MustCount("object_delete_outbox"))
+	abort.VersionId, commit.VersionId = pending.Version.VersionId, pending.Version.VersionId
+	_, err = server.AbortUpload(ctx, abort)
+	s.Require().NoError(err)
+	s.Equal(int64(1), s.MustCountWhere("objects", "current_version_id=$1 AND pending_version_id IS NULL", first.Version.VersionId))
+	s.Equal(int64(1), s.MustCountWhere("object_delete_outbox", "object_id=$1 AND version_id=$2 AND blob_id=$3 AND NOT retire_object", first.Version.ObjectId, pending.Version.VersionId, begin.Object.BlobId))
+	next, err := server.BeginUpload(ctx, competitor)
+	s.Require().NoError(err)
+	late, err := server.CommitUpload(ctx, commit)
+	s.Require().NoError(err)
+	s.True(late.Aborted)
+	s.Equal(int64(1), s.MustCountWhere("objects", "current_version_id=$1 AND pending_version_id=$2", first.Version.VersionId, next.Version.VersionId))
+}
+
+func (s *ObjectRepositorySuite) TestUploadOutboxFailureRollsBackAbort() {
+	ctx := s.Context()
+	begin, _, abort := s.uploadRequests(10)
+	server := s.uploadHandler()
+	pending, err := server.BeginUpload(ctx, begin)
+	s.Require().NoError(err)
+	abort.VersionId = pending.Version.VersionId
+	s.MustExec("ALTER TABLE object_delete_outbox ADD CONSTRAINT reject_cleanup CHECK (false) NOT VALID")
+	defer s.MustExec("ALTER TABLE object_delete_outbox DROP CONSTRAINT reject_cleanup")
+	_, err = server.AbortUpload(ctx, abort)
+	s.Require().ErrorContains(err, "reject_cleanup")
+	replay, err := server.BeginUpload(ctx, begin)
+	s.Require().NoError(err)
+	s.True(proto.Equal(pending, replay))
+	s.Equal(int64(1), s.MustCountWhere("objects", "pending_version_id=$1 AND current_version_id IS NULL", abort.VersionId))
 }

@@ -44,7 +44,8 @@ func (s *ObjectRepositorySuite) TestUploadConcurrentDuplicatesPublishOnce() {
 	})
 	s.False(pending.Committed || pending.Aborted)
 	s.Equal(int64(1), s.MustCount("upload_operations"))
-	s.Zero(s.MustCount("versions"))
+	s.Equal(int64(1), s.MustCountWhere("versions", "state='pending'"))
+	commit.VersionId = pending.Version.VersionId
 	result := s.raceUpload(func(server pb.UploadServiceServer) (*pb.UploadResult, error) {
 		return server.CommitUpload(ctx, commit)
 	})
@@ -59,19 +60,20 @@ func (s *ObjectRepositorySuite) TestUploadIdenticalContentIndependentOperations(
 	begin, commit, _ := s.uploadRequests(10)
 	s.MustExec("UPDATE buckets SET versioning_enabled=true WHERE id=$1", begin.Object.BucketId)
 	server := s.uploadHandler()
-	_, err := server.BeginUpload(ctx, begin)
+	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId = pending.Version.VersionId
 	first, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	next := proto.Clone(begin).(*pb.BeginUploadRequest)
 	next.OperationId = uuid.NewString()
 	next.Object.ExpectedObjectId = first.Version.ObjectId
 	next.Object.BlobId = uuid.NewString()
-	_, err = server.BeginUpload(ctx, next)
+	secondPending, err := server.BeginUpload(ctx, next)
 	s.Require().NoError(err)
 	obj := proto.Clone(next.Object).(*pb.UploadObject)
 	obj.Etag = commit.Object.Etag
-	second, err := server.CommitUpload(ctx, &pb.CommitUploadRequest{OperationId: next.OperationId, Object: obj})
+	second, err := server.CommitUpload(ctx, &pb.CommitUploadRequest{OperationId: next.OperationId, Object: obj, VersionId: secondPending.Version.VersionId})
 	s.Require().NoError(err)
 	s.Equal(first.Version.ObjectId, second.Version.ObjectId)
 	s.NotEqual(first.Version.VersionId, second.Version.VersionId)
@@ -87,8 +89,9 @@ func (s *ObjectRepositorySuite) TestUploadOwnerIsolationAndExpiration() {
 	ctx := s.Context()
 	begin, commit, abort := s.uploadRequests(10)
 	server := s.uploadHandler()
-	_, err := server.BeginUpload(ctx, begin)
+	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId = pending.Version.VersionId
 	other := proto.Clone(begin).(*pb.BeginUploadRequest)
 	other.Object.OwnerId = uuid.NewString()
 	other.Object.BlobId = uuid.NewString()
@@ -100,8 +103,9 @@ func (s *ObjectRepositorySuite) TestUploadOwnerIsolationAndExpiration() {
 	otherAbort := &pb.AbortUploadRequest{OperationId: begin.OperationId, OwnerId: other.Object.OwnerId}
 	_, err = server.AbortUpload(ctx, otherAbort)
 	s.Require().ErrorContains(err, "operation not found")
-	_, err = server.BeginUpload(ctx, other)
+	otherPending, err := server.BeginUpload(ctx, other)
 	s.Require().NoError(err)
+	otherAbort.VersionId = otherPending.Version.VersionId
 	s.Equal(int64(2), s.MustCount("upload_operations"))
 	first, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
@@ -113,6 +117,7 @@ func (s *ObjectRepositorySuite) TestUploadOwnerIsolationAndExpiration() {
 	s.Require().NoError(err)
 	s.True(outcome.Aborted)
 	s.Nil(outcome.Version)
+	abort.VersionId = commit.VersionId
 	original, err := server.AbortUpload(ctx, abort)
 	s.Require().NoError(err)
 	s.True(proto.Equal(first, original))
@@ -124,12 +129,13 @@ func (s *ObjectRepositorySuite) TestUploadLegacyOwnerComesFromJournal() {
 	ctx := s.Context()
 	begin, commit, abort := s.uploadRequests(10)
 	server := s.uploadHandler()
-	_, err := server.BeginUpload(ctx, begin)
+	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId = pending.Version.VersionId
 	result, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	// Simulate a pre-migration entry after the original bucket has gone.
-	s.MustExec("UPDATE upload_operations SET owner_id=$1", uuid.Nil.String())
+	s.MustExec("UPDATE upload_operations SET owner_id=$1,object_id=NULL,version_id=NULL", uuid.Nil.String())
 	s.MustExec("DELETE FROM buckets WHERE id=$1", begin.Object.BucketId)
 	_, err = server.AbortUpload(ctx, &pb.AbortUploadRequest{OperationId: begin.OperationId, OwnerId: uuid.NewString()})
 	s.Require().ErrorContains(err, "operation not found")
@@ -143,8 +149,9 @@ func (s *ObjectRepositorySuite) TestUploadCommitRejectsChangedFingerprint() {
 	ctx := s.Context()
 	begin, commit, _ := s.uploadRequests(-1)
 	server := s.uploadHandler()
-	_, err := server.BeginUpload(ctx, begin)
+	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
+	commit.VersionId = pending.Version.VersionId
 	result, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	for name, change := range map[string]func(*pb.UploadObject){
@@ -193,5 +200,5 @@ func (s *ObjectRepositorySuite) TestUploadConcurrentConflictingBegins() {
 	s.Require().ErrorContains(errs[1], "identity conflict")
 	s.Equal(int64(1), s.MustCount("upload_operations"))
 	s.Equal(int64(1), s.MustCountWhere("upload_operations", "blob_id=$1", winner.Object.BlobId))
-	s.Zero(s.MustCount("versions"))
+	s.Equal(int64(1), s.MustCountWhere("versions", "state='pending'"))
 }

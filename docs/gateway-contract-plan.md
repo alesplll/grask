@@ -50,21 +50,11 @@ CREATE выше WRITE; если нужны независимые полномо
 ## Write flow и неопределённый исход
 
 ```text
-Аутентификация → AuthZ Check → CheckQuota(+delta)
-  → Storage StoreObject/Complete → Metadata CreateObjectVersion
-  → видимая committed version → внешний успех
+Проверка владельца → BeginUpload → CheckQuota → StoreOwnedObject
+  → CommitUpload для зарезервированной версии → HTTP 200
 ```
 
-При отказе до reserve ничего не компенсируется. При подтверждённом abort после
-reserve выполняется compensation. При timeout исход может быть неизвестен:
-требуется durable operation ID/terminal result и reconciliation, а не слепой
-retry или немедленная отрицательная дельта. Квота bytes/objects при overwrite и
-version retention должна учитывать выбранную модель начисления, а не всегда `+1`.
-
-Для pending/finalize альтернативы сначала сохраняется durable intent. Затем
-Storage подтверждает commit, Metadata атомарно меняет current pointer, и только
-после этого Gateway возвращает успех. Event-driven вариант может ждать correlated
-terminal event вместо синхронного ответа; требование внешней видимости сохраняется.
+В [протоколе PUT](../services/metadata/README.md#повтор-загрузки-и-восстановление-результата) прежняя версия доступна до публикации. Gateway компенсирует резерв при подтверждённой отмене. При неизвестном результате фиксации резерв сохраняется до сверки. Публичный multipart пока не реализован.
 
 ## Существующие события
 
@@ -72,8 +62,8 @@ terminal event вместо синхронного ответа; требова�
 |---|---|---|---|---|
 | `auth-changes` | AuthZ AuditProducer | отдельный cache invalidator для tuple events | tuple_written/tuple_removed: timestamp, tuple(subject/relation/object), invalidation_hints | hints не покрывают все group-derived decisions; нет outbox |
 | `auth-changes` | тот же producer | audit sink не подключён как гарантия | ACCESS_GRANTED/ACCESS_DENIED: timestamp, subject, action, object | отдельного allowed/from_cache/level нет; callback логирует failure |
-| `object-deleted` | Metadata | Storage/AuthZ cleanup пока отсутствуют | object_id, blob_id текущей версии | publish после DELETE, повтор не гарантирует восстановление event |
-| `bucket-deleted` | Metadata | AuthZ cleanup пока отсутствует | bucket_id, bucket_name | publish после commit, outbox отсутствует |
+| `object-deleted` | Metadata | storage-cleanup, authz-cleanup | event_id, generation, object_id, version_id, blob_id, retire_object | PostgreSQL outbox и журнал event_id каждого обработчика |
+| `bucket-deleted` | Metadata | AuthZ cleanup пока отсутствует | event_id, bucket_id, generation, bucket_name | PostgreSQL outbox до подтверждения Kafka |
 
 Имена соответствуют development wiring; Metadata topics читаются из config,
 AuthZ topic сейчас задан default конструктора. Внутри Docker Kafka — `kafka:29092`,
