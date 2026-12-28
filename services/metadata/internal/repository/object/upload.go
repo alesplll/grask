@@ -14,11 +14,13 @@ import (
 type UploadJournal struct{ DB db.DB }
 
 type UploadOperation struct {
-	BlobID        string
-	BeginRequest  []byte
-	CommitRequest []byte
-	VersionResult []byte
-	Aborted       bool
+	ObjectID, VersionID string
+	CreatedAt           int64
+	BlobID              string
+	BeginRequest        []byte
+	CommitRequest       []byte
+	VersionResult       []byte
+	Aborted             bool
 }
 
 // UploadKey is scoped to PUT by the dedicated upload_operations table.
@@ -63,9 +65,11 @@ VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`}, key.OperationID, key.OwnerID, 
 func (j UploadJournal) Lock(ctx context.Context, key UploadKey) (UploadOperation, error) {
 	var operation UploadOperation
 	err := j.DB.QueryRowContext(ctx, db.Query{Name: "upload_journal:Lock", QueryRaw: `
-SELECT blob_id::text, begin_request, commit_request, version_result, aborted
-FROM upload_operations WHERE operation_id = $1 AND owner_id = $2 FOR UPDATE`}, key.OperationID, key.OwnerID).Scan(
-		&operation.BlobID, &operation.BeginRequest, &operation.CommitRequest, &operation.VersionResult, &operation.Aborted,
+SELECT coalesce(u.object_id::text,''), coalesce(u.version_id::text,''),
+ coalesce((SELECT floor(extract(epoch from created_at)*1000)::bigint FROM versions WHERE id=u.version_id),0),
+ blob_id::text, begin_request, commit_request, version_result, aborted
+FROM upload_operations u WHERE operation_id = $1 AND owner_id = $2 FOR UPDATE`}, key.OperationID, key.OwnerID).Scan(
+		&operation.ObjectID, &operation.VersionID, &operation.CreatedAt, &operation.BlobID, &operation.BeginRequest, &operation.CommitRequest, &operation.VersionResult, &operation.Aborted,
 	)
 	return operation, err
 }
@@ -92,14 +96,7 @@ func (j UploadJournal) ExpirePending(ctx context.Context) error {
    WHERE NOT aborted AND version_result IS NULL
      AND created_at < now() - interval '24 hours'
    ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
- ), expired AS (
-   UPDATE upload_operations u SET aborted = true FROM stale
-   WHERE u.blob_id=stale.blob_id RETURNING u.blob_id
- ), discarded AS (
-   INSERT INTO registered_blobs(blob_id) SELECT blob_id FROM expired
-   ON CONFLICT DO NOTHING RETURNING blob_id
  )
- INSERT INTO object_delete_outbox (object_id, version_id, blob_id, retire_object)
- SELECT gen_random_uuid(), gen_random_uuid(), blob_id, false FROM discarded`})
+ UPDATE upload_operations u SET aborted=true FROM stale WHERE u.blob_id=stale.blob_id`})
 	return err
 }

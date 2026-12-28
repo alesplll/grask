@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	"github.com/alesplll/grask/services/metadata/internal/repository"
 	objectrepo "github.com/alesplll/grask/services/metadata/internal/repository/object"
 	"github.com/alesplll/grask/shared/pkg/go-kit/client/db"
 	"github.com/alesplll/grask/shared/pkg/go-kit/sys"
@@ -21,20 +20,14 @@ var (
 	errUploadMissing  = sys.NewCommonError("upload operation not found", codes.NotFound)
 )
 
-type OwnedVersionPublisher interface {
-	CreateOwnedObjectVersion(context.Context, *pb.CreateObjectVersionRequest) (*pb.CreateObjectVersionResponse, error)
-}
-
 type uploadHandler struct {
 	pb.UnimplementedUploadServiceServer
 	journal objectrepo.UploadJournal
-	objects repository.ObjectRepository
-	publish OwnedVersionPublisher
 	tx      db.TxManager
 }
 
-func NewUploadHandler(database db.DB, tx db.TxManager, objects repository.ObjectRepository, publish OwnedVersionPublisher) pb.UploadServiceServer {
-	return &uploadHandler{journal: objectrepo.UploadJournal{DB: database}, objects: objects, publish: publish, tx: tx}
+func NewUploadHandler(database db.DB, tx db.TxManager) pb.UploadServiceServer {
+	return &uploadHandler{journal: objectrepo.UploadJournal{DB: database}, tx: tx}
 }
 
 func (h *uploadHandler) BeginUpload(ctx context.Context, req *pb.BeginUploadRequest) (*pb.UploadResult, error) {
@@ -68,6 +61,14 @@ func (h *uploadHandler) BeginUpload(ctx context.Context, req *pb.BeginUploadRequ
 		if err := checkUploadRequest(op.BeginRequest, object); err != nil {
 			return err
 		}
+		if op.VersionID == "" && !op.Aborted && op.VersionResult == nil {
+			version, err := h.journal.Reserve(ctx, key, object)
+			if err != nil {
+				return err
+			}
+			result = &pb.UploadResult{Version: version}
+			return nil
+		}
 		result, err = uploadResult(op)
 		return err
 	})
@@ -85,6 +86,9 @@ func (h *uploadHandler) CommitUpload(ctx context.Context, req *pb.CommitUploadRe
 	key := objectrepo.UploadKey{OperationID: id, OwnerID: object.GetOwnerId()}
 	var result *pb.UploadResult
 	err := h.withLockedUpload(ctx, key, func(ctx context.Context, op objectrepo.UploadOperation) error {
+		if err := matchVersion(op, req.GetVersionId()); err != nil {
+			return err
+		}
 		if op.CommitRequest != nil {
 			if err := checkUploadRequest(op.CommitRequest, object); err != nil {
 				return err
@@ -110,25 +114,13 @@ func (h *uploadHandler) CommitUpload(ctx context.Context, req *pb.CommitUploadRe
 			return nil
 		}
 
-		// The publisher's nested transactions join this transaction, so the version
-		// and its replayable result commit together. On rejection Abort handles GC.
-		published, err := h.publish.CreateOwnedObjectVersion(ctx, &pb.CreateObjectVersionRequest{
-			BucketName: object.GetBucketName(), Key: object.GetKey(), BlobId: object.GetBlobId(),
-			SizeBytes: object.GetSizeBytes(), Etag: object.GetEtag(), ContentType: object.GetContentType(),
-			BucketId: object.GetBucketId(), OwnerId: object.GetOwnerId(), ExpectedObjectId: object.GetExpectedObjectId(),
-		})
+		version, err := h.journal.Finalize(ctx, op, object)
 		if err != nil {
 			return err
 		}
 		request, err := proto.Marshal(object)
 		if err != nil {
 			return err
-		}
-		version := &pb.UploadVersion{
-			ObjectId: published.GetObjectId(), VersionId: published.GetVersionId(), CreatedAt: published.GetCreatedAt(),
-		}
-		if version.GetObjectId() == "" || version.GetVersionId() == "" {
-			return errors.New("publication returned an incomplete upload result")
 		}
 		versionBytes, err := proto.Marshal(version)
 		if err != nil {
@@ -151,12 +143,12 @@ func (h *uploadHandler) AbortUpload(ctx context.Context, req *pb.AbortUploadRequ
 	}
 	var result *pb.UploadResult
 	err := h.withLockedUpload(ctx, key, func(ctx context.Context, op objectrepo.UploadOperation) error {
+		if err := matchVersion(op, req.GetVersionId()); err != nil {
+			return err
+		}
 		if op.Aborted || op.VersionResult != nil {
 			var err error
 			result, err = uploadResult(op)
-			return err
-		}
-		if err := h.objects.DiscardUnpublishedBlob(ctx, op.BlobID); err != nil {
 			return err
 		}
 		if err := h.journal.Abort(ctx, key); err != nil {
@@ -214,6 +206,9 @@ func checkUploadRequest(stored []byte, request *pb.UploadObject) error {
 }
 
 func uploadResult(op objectrepo.UploadOperation) (*pb.UploadResult, error) {
+	if !op.Aborted && op.VersionResult == nil {
+		return &pb.UploadResult{Version: &pb.UploadVersion{ObjectId: op.ObjectID, VersionId: op.VersionID, CreatedAt: op.CreatedAt}}, nil
+	}
 	if op.VersionResult == nil {
 		return &pb.UploadResult{Aborted: op.Aborted}, nil
 	}
@@ -225,4 +220,27 @@ func uploadResult(op objectrepo.UploadOperation) (*pb.UploadResult, error) {
 		return nil, errors.New("journal contains an incomplete upload result")
 	}
 	return &pb.UploadResult{Committed: true, Version: version}, nil
+}
+
+// Pre-migration terminal entries had no explicit reservation. They cannot mutate the catalog.
+func matchVersion(op objectrepo.UploadOperation, id string) error {
+	if op.VersionID == "" && id == "" {
+		return nil
+	}
+	if !uploadUUID(id) {
+		return validate.NewValidationErrors("invalid upload version id")
+	}
+	if op.VersionID == "" && op.VersionResult != nil {
+		result, err := uploadResult(op)
+		if err != nil {
+			return err
+		}
+		if result.Version.VersionId == id {
+			return nil
+		}
+	}
+	if op.VersionID != id {
+		return errUploadConflict
+	}
+	return nil
 }

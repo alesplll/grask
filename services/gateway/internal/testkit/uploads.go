@@ -17,9 +17,11 @@ type UploadState struct {
 	BeginTimeout, CommitTimeout, AbortTimeout bool
 	Begins                                    int
 	FailQuota, FailPublish, FailAbort         bool
+	WrongVersion                              bool
 	Checks, Commits, Aborts, Refunds          int
 	Usage, Objects                            int64
 	OperationID, Subject, Bucket              string
+	reserved                                  *pb.UploadVersion
 	published                                 *pb.UploadResult
 }
 
@@ -54,11 +56,15 @@ func (s *uploadServer) BeginUpload(ctx context.Context, r *pb.BeginUploadRequest
 	if r.Object.GetOwnerId() != s.u.OwnerID || (a.BeginTimeout && a.Begins == 2 && a.OperationID != r.OperationId) {
 		return nil, status.Error(codes.InvalidArgument, "changed operation scope")
 	}
+	if a.OperationID != r.OperationId {
+		a.reserved = &pb.UploadVersion{VersionId: uuid.NewString(), ObjectId: uuid.NewString()}
+		a.published = nil
+	}
 	a.OperationID = r.OperationId
 	if a.BeginTimeout && a.Begins == 1 {
 		return nil, status.Error(codes.DeadlineExceeded, "begin response lost")
 	}
-	return &pb.UploadResult{}, nil
+	return &pb.UploadResult{Version: a.reserved}, nil
 }
 
 func (s *uploadServer) CommitUpload(_ context.Context, r *pb.CommitUploadRequest) (*pb.UploadResult, error) {
@@ -67,14 +73,17 @@ func (s *uploadServer) CommitUpload(_ context.Context, r *pb.CommitUploadRequest
 	defer u.Unlock()
 	a := &u.Upload
 	a.Commits++
-	if a.OperationID != r.OperationId || u.Blobs[r.Object.BlobId] == nil {
+	if r.VersionId != a.reserved.GetVersionId() || a.OperationID != r.OperationId || u.Blobs[r.Object.BlobId] == nil {
 		return nil, status.Error(codes.InvalidArgument, "unknown operation or blob")
 	}
 	if a.FailPublish {
 		return nil, status.Error(codes.Internal, "cannot publish")
 	}
 	if a.published == nil {
-		a.published = &pb.UploadResult{Committed: true, Version: &pb.UploadVersion{VersionId: uuid.NewString(), ObjectId: uuid.NewString()}}
+		a.published = &pb.UploadResult{Committed: true, Version: a.reserved}
+		if a.WrongVersion {
+			a.published.Version = &pb.UploadVersion{VersionId: uuid.NewString(), ObjectId: a.reserved.ObjectId}
+		}
 	}
 	if a.CommitTimeout && a.Commits == 1 {
 		return nil, status.Error(codes.DeadlineExceeded, "commit response lost")
@@ -89,7 +98,7 @@ func (s *uploadServer) AbortUpload(_ context.Context, r *pb.AbortUploadRequest) 
 	defer s.u.Unlock()
 	a := &s.u.Upload
 	a.Aborts++
-	if r.OwnerId != s.u.OwnerID || a.OperationID != r.OperationId {
+	if r.VersionId != a.reserved.GetVersionId() || r.OwnerId != s.u.OwnerID || a.OperationID != r.OperationId {
 		return nil, status.Error(codes.InvalidArgument, "wrong operation scope")
 	}
 	if a.AbortTimeout && a.Aborts == 1 {

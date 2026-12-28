@@ -35,6 +35,7 @@ func TestSignedUploadTransaction(t *testing.T) {
 		{name: "timeout during abort", setup: testkit.UploadState{AbortTimeout: true}, storeFails: true, begins: 1, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1, aborts: 2},
 		{name: "lost commit response", setup: testkit.UploadState{LoseResponses: 1}, begins: 1, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
 		{name: "abort observes prior commit", setup: testkit.UploadState{LoseResponses: 2}, begins: 1, aborts: 1, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
+		{name: "different version cannot confirm success", setup: testkit.UploadState{WrongVersion: true}, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 1, commits: 1, stores: 1, bytes: 4, objects: 1},
 		{name: "unknown result retains reservation", setup: testkit.UploadState{LoseResponses: 2, FailAbort: true}, begins: 1, aborts: 2, status: 503, problem: "ServiceUnavailable", checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
 		{name: "catalog rejected", setup: testkit.UploadState{FailPublish: true}, begins: 1, aborts: 1, status: 502, problem: "InternalError", checks: 1, commits: 1, stores: 1, refunds: 1},
 		{name: "storage failed", storeFails: true, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1},

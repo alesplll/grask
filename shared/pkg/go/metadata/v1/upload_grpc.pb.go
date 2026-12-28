@@ -28,8 +28,11 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 type UploadServiceClient interface {
+	// Reserves a hidden version. Replays return the original reservation or terminal result.
 	BeginUpload(ctx context.Context, in *BeginUploadRequest, opts ...grpc.CallOption) (*UploadResult, error)
+	// Only after Storage confirms durable, readable bytes. Success makes this version visible.
 	CommitUpload(ctx context.Context, in *CommitUploadRequest, opts ...grpc.CallOption) (*UploadResult, error)
+	// Cancels only this reservation. A prior commit wins.
 	AbortUpload(ctx context.Context, in *AbortUploadRequest, opts ...grpc.CallOption) (*UploadResult, error)
 }
 
@@ -75,8 +78,11 @@ func (c *uploadServiceClient) AbortUpload(ctx context.Context, in *AbortUploadRe
 // All implementations must embed UnimplementedUploadServiceServer
 // for forward compatibility.
 type UploadServiceServer interface {
+	// Reserves a hidden version. Replays return the original reservation or terminal result.
 	BeginUpload(context.Context, *BeginUploadRequest) (*UploadResult, error)
+	// Only after Storage confirms durable, readable bytes. Success makes this version visible.
 	CommitUpload(context.Context, *CommitUploadRequest) (*UploadResult, error)
+	// Cancels only this reservation. A prior commit wins.
 	AbortUpload(context.Context, *AbortUploadRequest) (*UploadResult, error)
 	mustEmbedUnimplementedUploadServiceServer()
 }

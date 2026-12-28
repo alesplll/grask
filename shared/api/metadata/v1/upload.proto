@@ -5,8 +5,11 @@ package opens3.metadata.v1;
 option go_package = "github.com/alesplll/grask/shared/pkg/go/metadata/v1;metadatav1";
 
 service UploadService {
+  // Reserves a hidden version. Replays return the original reservation or terminal result.
   rpc BeginUpload(BeginUploadRequest) returns (UploadResult);
+  // Only after Storage confirms durable, readable bytes. Success makes this version visible.
   rpc CommitUpload(CommitUploadRequest) returns (UploadResult);
+  // Cancels only this reservation. A prior commit wins.
   rpc AbortUpload(AbortUploadRequest) returns (UploadResult);
 }
 
@@ -18,17 +21,22 @@ message BeginUploadRequest {
 message CommitUploadRequest {
   string operation_id = 1;
   UploadObject object = 2;
+  // Required for new uploads. Copy from BeginUpload.
+  string version_id = 3;
 }
 
 message AbortUploadRequest {
   string operation_id = 1;
   // Required. The operation must belong to this owner.
   string owner_id = 2;
+  // Required for new uploads. Copy from BeginUpload.
+  string version_id = 3;
 }
 
 message UploadResult {
   bool committed = 1;
   bool aborted = 2;
+  // Reservation while pending, published version when committed, absent on abort.
   UploadVersion version = 3;
 }
 
@@ -43,7 +51,7 @@ message UploadObject {
   string content_type = 6;
   string bucket_id = 7;
   string owner_id = 8;
-  // Empty requires an absent key at publication.
+  // Empty requires an absent key at reservation.
   string expected_object_id = 9;
 }
 
