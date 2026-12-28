@@ -22,6 +22,8 @@ message CommitUploadRequest {
 
 message AbortUploadRequest {
   string operation_id = 1;
+  // Required. The operation must belong to this owner.
+  string owner_id = 2;
 }
 
 message UploadResult {

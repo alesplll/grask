@@ -49,12 +49,16 @@ func (h *uploadHandler) BeginUpload(ctx context.Context, req *pb.BeginUploadRequ
 	if err != nil {
 		return nil, err
 	}
+	key := objectrepo.UploadKey{OperationID: id, OwnerID: object.GetOwnerId()}
 	var result *pb.UploadResult
 	err = h.tx.ReadCommitted(ctx, func(ctx context.Context) error {
-		if err := h.journal.Begin(ctx, id, object.GetBlobId(), request); err != nil {
+		if err := h.journal.ScopeLegacy(ctx, id); err != nil {
 			return err
 		}
-		op, err := h.journal.Lock(ctx, id)
+		if err := h.journal.Begin(ctx, key, object.GetBlobId(), request); err != nil {
+			return err
+		}
+		op, err := h.journal.Lock(ctx, key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errUploadConflict
 		}
@@ -78,8 +82,9 @@ func (h *uploadHandler) CommitUpload(ctx context.Context, req *pb.CommitUploadRe
 	if object.GetSizeBytes() < 0 || object.GetEtag() == "" {
 		return nil, validate.NewValidationErrors("commit upload requires the actual size and etag")
 	}
+	key := objectrepo.UploadKey{OperationID: id, OwnerID: object.GetOwnerId()}
 	var result *pb.UploadResult
-	err := h.withLockedUpload(ctx, id, func(ctx context.Context, op objectrepo.UploadOperation) error {
+	err := h.withLockedUpload(ctx, key, func(ctx context.Context, op objectrepo.UploadOperation) error {
 		if op.CommitRequest != nil {
 			if err := checkUploadRequest(op.CommitRequest, object); err != nil {
 				return err
@@ -129,7 +134,7 @@ func (h *uploadHandler) CommitUpload(ctx context.Context, req *pb.CommitUploadRe
 		if err != nil {
 			return err
 		}
-		if err := h.journal.Commit(ctx, id, request, versionBytes); err != nil {
+		if err := h.journal.Commit(ctx, key, request, versionBytes); err != nil {
 			return err
 		}
 		result = &pb.UploadResult{Committed: true, Version: version}
@@ -140,11 +145,12 @@ func (h *uploadHandler) CommitUpload(ctx context.Context, req *pb.CommitUploadRe
 
 func (h *uploadHandler) AbortUpload(ctx context.Context, req *pb.AbortUploadRequest) (*pb.UploadResult, error) {
 	id := req.GetOperationId()
-	if !uploadUUID(id) {
-		return nil, validate.NewValidationErrors("invalid upload operation id")
+	key := objectrepo.UploadKey{OperationID: id, OwnerID: req.GetOwnerId()}
+	if !uploadUUID(id) || !uploadUUID(key.OwnerID) {
+		return nil, validate.NewValidationErrors("invalid upload operation or owner id")
 	}
 	var result *pb.UploadResult
-	err := h.withLockedUpload(ctx, id, func(ctx context.Context, op objectrepo.UploadOperation) error {
+	err := h.withLockedUpload(ctx, key, func(ctx context.Context, op objectrepo.UploadOperation) error {
 		if op.Aborted || op.VersionResult != nil {
 			var err error
 			result, err = uploadResult(op)
@@ -153,7 +159,7 @@ func (h *uploadHandler) AbortUpload(ctx context.Context, req *pb.AbortUploadRequ
 		if err := h.objects.DiscardUnpublishedBlob(ctx, op.BlobID); err != nil {
 			return err
 		}
-		if err := h.journal.Abort(ctx, id); err != nil {
+		if err := h.journal.Abort(ctx, key); err != nil {
 			return err
 		}
 		result = &pb.UploadResult{Aborted: true}
@@ -162,9 +168,12 @@ func (h *uploadHandler) AbortUpload(ctx context.Context, req *pb.AbortUploadRequ
 	return result, err
 }
 
-func (h *uploadHandler) withLockedUpload(ctx context.Context, id string, fn func(context.Context, objectrepo.UploadOperation) error) error {
+func (h *uploadHandler) withLockedUpload(ctx context.Context, key objectrepo.UploadKey, fn func(context.Context, objectrepo.UploadOperation) error) error {
 	return h.tx.ReadCommitted(ctx, func(ctx context.Context) error {
-		op, err := h.journal.Lock(ctx, id)
+		if err := h.journal.ScopeLegacy(ctx, key.OperationID); err != nil {
+			return err
+		}
+		op, err := h.journal.Lock(ctx, key)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errUploadMissing
 		}
