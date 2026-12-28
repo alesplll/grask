@@ -59,11 +59,7 @@ finalize и потерянного ответа станет неразреши�
 
 ## Видимость Metadata
 
-Данные становятся final внутри Storage после успешного Complete/StoreObject.
-Будущий внешний PUT считается успешным только после регистрации committed version
-в Metadata. Если будет выбран pending/finalize protocol, он должен включать
-durable intent, точный version/operation ID, storage acknowledgement и атомарную
-смену current pointer.
+Для PUT Gateway получает в Metadata UUID ожидающей версии. Storage подтверждает StoreOwnedObject после синхронизации файла и каталогов. Затем Gateway вызывает CommitUpload для той же версии. После атомарной смены текущей версии клиент получает HTTP 200.
 
 Pending overwrite не скрывает прежнюю committed current version. Новый key без
 current version остаётся невидимым до commit.
