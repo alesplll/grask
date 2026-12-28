@@ -9,6 +9,8 @@ volumes:
   neo4j-logs:
   neo4j-plugins:
   storage-data:
+  storage-receipts:
+  authz-receipts:
   jaeger-data:
   prometheus-data:
   grafana-data:
@@ -293,7 +295,10 @@ services:
       context: .
       dockerfile: services/authz/Dockerfile
     entrypoint: ["python", "-m", "entrypoints.object_cleanup", "storage"]
+    volumes:
+      - storage-receipts:/receipts
     environment:
+      CLEANUP_STATE_DIR: /receipts
       KAFKA_BOOTSTRAP: kafka:29092
       KAFKA_OBJECT_DELETED_TOPIC: "${KAFKA_OBJECT_DELETED_TOPIC:-object-deleted}"
       STORAGE_GRPC_ADDR: storage:50053
@@ -312,7 +317,10 @@ services:
       dockerfile: services/authz/Dockerfile
     entrypoint: ["python", "-m", "entrypoints.object_cleanup", "authz"]
     env_file: [services/authz/.env]
+    volumes:
+      - authz-receipts:/receipts
     environment:
+      CLEANUP_STATE_DIR: /receipts
       KAFKA_OBJECT_DELETED_TOPIC: "${KAFKA_OBJECT_DELETED_TOPIC:-object-deleted}"
     networks: [opens3-network]
     restart: unless-stopped
