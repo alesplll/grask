@@ -46,6 +46,7 @@ func (s *ObjectRepositorySuite) TestUploadConcurrentDuplicatesPublishOnce() {
 	s.Equal(int64(1), s.MustCount("upload_operations"))
 	s.Equal(int64(1), s.MustCountWhere("versions", "state='pending'"))
 	commit.VersionId = pending.Version.VersionId
+	s.reserveUpload(commit)
 	result := s.raceUpload(func(server pb.UploadServiceServer) (*pb.UploadResult, error) {
 		return server.CommitUpload(ctx, commit)
 	})
@@ -63,6 +64,7 @@ func (s *ObjectRepositorySuite) TestUploadIdenticalContentIndependentOperations(
 	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId = pending.Version.VersionId
+	s.reserveUpload(commit)
 	first, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	next := proto.Clone(begin).(*pb.BeginUploadRequest)
@@ -73,7 +75,9 @@ func (s *ObjectRepositorySuite) TestUploadIdenticalContentIndependentOperations(
 	s.Require().NoError(err)
 	obj := proto.Clone(next.Object).(*pb.UploadObject)
 	obj.Etag = commit.Object.Etag
-	second, err := server.CommitUpload(ctx, &pb.CommitUploadRequest{OperationId: next.OperationId, Object: obj, VersionId: secondPending.Version.VersionId})
+	nextCommit := &pb.CommitUploadRequest{OperationId: next.OperationId, Object: obj, VersionId: secondPending.Version.VersionId}
+	s.reserveUpload(nextCommit)
+	second, err := server.CommitUpload(ctx, nextCommit)
 	s.Require().NoError(err)
 	s.Equal(first.Version.ObjectId, second.Version.ObjectId)
 	s.NotEqual(first.Version.VersionId, second.Version.VersionId)
@@ -92,6 +96,7 @@ func (s *ObjectRepositorySuite) TestUploadOwnerIsolationAndExpiration() {
 	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId = pending.Version.VersionId
+	s.reserveUpload(commit)
 	other := proto.Clone(begin).(*pb.BeginUploadRequest)
 	other.Object.OwnerId = uuid.NewString()
 	other.Object.BlobId = uuid.NewString()
@@ -132,6 +137,7 @@ func (s *ObjectRepositorySuite) TestUploadLegacyOwnerComesFromJournal() {
 	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId = pending.Version.VersionId
+	s.reserveUpload(commit)
 	result, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	// Simulate a pre-migration entry after the original bucket has gone.
@@ -152,6 +158,7 @@ func (s *ObjectRepositorySuite) TestUploadCommitRejectsChangedFingerprint() {
 	pending, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId = pending.Version.VersionId
+	s.reserveUpload(commit)
 	result, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	for name, change := range map[string]func(*pb.UploadObject){

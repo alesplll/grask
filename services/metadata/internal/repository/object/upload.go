@@ -16,6 +16,7 @@ type UploadJournal struct{ DB db.DB }
 type UploadOperation struct {
 	ObjectID, VersionID string
 	CreatedAt           int64
+	ReservedBytes       int64 // -1 until the first quota reservation
 	BlobID              string
 	BeginRequest        []byte
 	CommitRequest       []byte
@@ -67,9 +68,9 @@ func (j UploadJournal) Lock(ctx context.Context, key UploadKey) (UploadOperation
 	err := j.DB.QueryRowContext(ctx, db.Query{Name: "upload_journal:Lock", QueryRaw: `
 SELECT coalesce(u.object_id::text,''), coalesce(u.version_id::text,''),
  coalesce((SELECT floor(extract(epoch from created_at)*1000)::bigint FROM versions WHERE id=u.version_id),0),
- blob_id::text, begin_request, commit_request, version_result, aborted
+ coalesce(reserved_bytes,-1),blob_id::text, begin_request, commit_request, version_result, aborted
 FROM upload_operations u WHERE operation_id = $1 AND owner_id = $2 FOR UPDATE`}, key.OperationID, key.OwnerID).Scan(
-		&operation.ObjectID, &operation.VersionID, &operation.CreatedAt, &operation.BlobID, &operation.BeginRequest, &operation.CommitRequest, &operation.VersionResult, &operation.Aborted,
+		&operation.ObjectID, &operation.VersionID, &operation.CreatedAt, &operation.ReservedBytes, &operation.BlobID, &operation.BeginRequest, &operation.CommitRequest, &operation.VersionResult, &operation.Aborted,
 	)
 	return operation, err
 }
@@ -90,7 +91,23 @@ UPDATE upload_operations SET aborted = true WHERE operation_id = $1 AND owner_id
 // ExpirePending fences abandoned uploads under the same row lock as CommitUpload.
 // The terminal state and blob cleanup command must survive a crash together.
 func (j UploadJournal) ExpirePending(ctx context.Context) error {
-	_, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:ExpirePending", QueryRaw: `
+	_, err := j.expireBatch(ctx)
+	return err
+}
+
+// Recover drains stale reservations before the first gRPC call. Unexpired
+// uploads may still have a live Gateway and must remain charged.
+func (j UploadJournal) Recover(ctx context.Context) error {
+	for {
+		n, err := j.expireBatch(ctx)
+		if err != nil || n < 100 {
+			return err
+		}
+	}
+}
+
+func (j UploadJournal) expireBatch(ctx context.Context) (int64, error) {
+	tag, err := j.DB.ExecContext(ctx, db.Query{Name: "upload_journal:ExpirePending", QueryRaw: `
  WITH stale AS (
    SELECT blob_id FROM upload_operations
    WHERE NOT aborted AND version_result IS NULL
@@ -98,5 +115,5 @@ func (j UploadJournal) ExpirePending(ctx context.Context) error {
    ORDER BY created_at LIMIT 100 FOR UPDATE SKIP LOCKED
  )
  UPDATE upload_operations u SET aborted=true FROM stale WHERE u.blob_id=stale.blob_id`})
-	return err
+	return tag.RowsAffected(), err
 }

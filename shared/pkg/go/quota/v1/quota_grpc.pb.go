@@ -19,6 +19,8 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	QuotaService_ReserveUpload_FullMethodName = "/opens3.quota.v1.QuotaService/ReserveUpload"
+	QuotaService_CreateBucket_FullMethodName  = "/opens3.quota.v1.QuotaService/CreateBucket"
 	QuotaService_CheckQuota_FullMethodName    = "/opens3.quota.v1.QuotaService/CheckQuota"
 	QuotaService_UpdateUsage_FullMethodName   = "/opens3.quota.v1.QuotaService/UpdateUsage"
 	QuotaService_GetUsage_FullMethodName      = "/opens3.quota.v1.QuotaService/GetUsage"
@@ -32,45 +34,19 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// QuotaService — сервис управления квотами хранилища.
-// Отвечает на вопрос: "есть ли у субъекта достаточно квоты для операции?"
-// Вызывается Gateway ДО выполнения операции (CheckQuota) и ПОСЛЕ (UpdateUsage).
-//
-// Порт: 50055 (конфигурируется через GRPC_PORT)
-// Реализация: Rust (tonic + tokio)
-//
-// Хранилище:
-//
-//	In-memory: DashMap<subject_id, UsageEntry> + DashMap<subject_id, QuotaEntry>
-//	Persistence: Redis (AOF) с периодическим flush каждые 5s (только dirty entries)
-//
-// Kafka (async backup):
-//
-//	Потребляет ← object-stored:        backup-инкремент usage
-//	Потребляет ← object-deleted:       декремент usage
-//	Потребляет ← bucket-deleted:       очистка квот бакета
-//	Потребляет ← quota-limits-changed: обновление лимитов в памяти
-//	Потребляет ← user-deleted:         удаление всех данных пользователя
-//
-// Маппинг S3-операций:
-//
-//	PutObject:    CheckQuota(user + bucket, Δbytes=size, Δobjects=1) → UpdateUsage
-//	DeleteObject: UpdateUsage(user + bucket, Δbytes=-size, Δobjects=-1)
-//	CreateBucket: CheckQuota(user, Δbuckets=1) → UpdateUsage
-//	DeleteBucket: UpdateUsage(user, Δbuckets=-1)
-//	Get/List/Head: квота не проверяется
+// For catalog subjects (user:<uuid>, bucket:<uuid>) usage is derived from
+// Metadata. A pending version and its bytes are charged until abort or deletion.
 type QuotaServiceClient interface {
-	// CheckQuota проверяет, есть ли у субъекта квота для выполнения операции.
-	// Атомарно резервирует ресурс (reserve-and-rollback при превышении).
-	// Вызывается синхронно ДО выполнения операции.
-	// Ошибки: INVALID_ARGUMENT (пустой subject_id или нулевой delta).
+	// Reserve the absolute byte count before sending data to Storage.
+	ReserveUpload(ctx context.Context, in *ReserveUploadRequest, opts ...grpc.CallOption) (*CheckQuotaResponse, error)
+	// Create and charge one bucket atomically under its owner's limit.
+	CreateBucket(ctx context.Context, in *CreateBucketRequest, opts ...grpc.CallOption) (*CreateBucketResponse, error)
+	// Legacy delta API for subjects outside the object catalog.
 	CheckQuota(ctx context.Context, in *CheckQuotaRequest, opts ...grpc.CallOption) (*CheckQuotaResponse, error)
-	// UpdateUsage обновляет потребление субъекта.
-	// Fire-and-forget: Gateway вызывает после успешной операции.
-	// delta может быть отрицательным (удаление объекта/бакета).
+	// Legacy delta API. Catalog usage changes only through Metadata.
 	UpdateUsage(ctx context.Context, in *UpdateUsageRequest, opts ...grpc.CallOption) (*UpdateUsageResponse, error)
 	// GetUsage возвращает текущее потребление субъекта.
-	// Ошибки: NOT_FOUND (субъект не найден).
+	// Отсутствующий субъект имеет нулевой расход.
 	GetUsage(ctx context.Context, in *GetUsageRequest, opts ...grpc.CallOption) (*GetUsageResponse, error)
 	// SetQuota устанавливает лимиты для субъекта.
 	// -1 означает "без ограничений" (unlimited).
@@ -94,6 +70,26 @@ type quotaServiceClient struct {
 
 func NewQuotaServiceClient(cc grpc.ClientConnInterface) QuotaServiceClient {
 	return &quotaServiceClient{cc}
+}
+
+func (c *quotaServiceClient) ReserveUpload(ctx context.Context, in *ReserveUploadRequest, opts ...grpc.CallOption) (*CheckQuotaResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckQuotaResponse)
+	err := c.cc.Invoke(ctx, QuotaService_ReserveUpload_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *quotaServiceClient) CreateBucket(ctx context.Context, in *CreateBucketRequest, opts ...grpc.CallOption) (*CreateBucketResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateBucketResponse)
+	err := c.cc.Invoke(ctx, QuotaService_CreateBucket_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *quotaServiceClient) CheckQuota(ctx context.Context, in *CheckQuotaRequest, opts ...grpc.CallOption) (*CheckQuotaResponse, error) {
@@ -170,45 +166,19 @@ func (c *quotaServiceClient) HealthCheck(ctx context.Context, in *HealthCheckReq
 // All implementations must embed UnimplementedQuotaServiceServer
 // for forward compatibility.
 //
-// QuotaService — сервис управления квотами хранилища.
-// Отвечает на вопрос: "есть ли у субъекта достаточно квоты для операции?"
-// Вызывается Gateway ДО выполнения операции (CheckQuota) и ПОСЛЕ (UpdateUsage).
-//
-// Порт: 50055 (конфигурируется через GRPC_PORT)
-// Реализация: Rust (tonic + tokio)
-//
-// Хранилище:
-//
-//	In-memory: DashMap<subject_id, UsageEntry> + DashMap<subject_id, QuotaEntry>
-//	Persistence: Redis (AOF) с периодическим flush каждые 5s (только dirty entries)
-//
-// Kafka (async backup):
-//
-//	Потребляет ← object-stored:        backup-инкремент usage
-//	Потребляет ← object-deleted:       декремент usage
-//	Потребляет ← bucket-deleted:       очистка квот бакета
-//	Потребляет ← quota-limits-changed: обновление лимитов в памяти
-//	Потребляет ← user-deleted:         удаление всех данных пользователя
-//
-// Маппинг S3-операций:
-//
-//	PutObject:    CheckQuota(user + bucket, Δbytes=size, Δobjects=1) → UpdateUsage
-//	DeleteObject: UpdateUsage(user + bucket, Δbytes=-size, Δobjects=-1)
-//	CreateBucket: CheckQuota(user, Δbuckets=1) → UpdateUsage
-//	DeleteBucket: UpdateUsage(user, Δbuckets=-1)
-//	Get/List/Head: квота не проверяется
+// For catalog subjects (user:<uuid>, bucket:<uuid>) usage is derived from
+// Metadata. A pending version and its bytes are charged until abort or deletion.
 type QuotaServiceServer interface {
-	// CheckQuota проверяет, есть ли у субъекта квота для выполнения операции.
-	// Атомарно резервирует ресурс (reserve-and-rollback при превышении).
-	// Вызывается синхронно ДО выполнения операции.
-	// Ошибки: INVALID_ARGUMENT (пустой subject_id или нулевой delta).
+	// Reserve the absolute byte count before sending data to Storage.
+	ReserveUpload(context.Context, *ReserveUploadRequest) (*CheckQuotaResponse, error)
+	// Create and charge one bucket atomically under its owner's limit.
+	CreateBucket(context.Context, *CreateBucketRequest) (*CreateBucketResponse, error)
+	// Legacy delta API for subjects outside the object catalog.
 	CheckQuota(context.Context, *CheckQuotaRequest) (*CheckQuotaResponse, error)
-	// UpdateUsage обновляет потребление субъекта.
-	// Fire-and-forget: Gateway вызывает после успешной операции.
-	// delta может быть отрицательным (удаление объекта/бакета).
+	// Legacy delta API. Catalog usage changes only through Metadata.
 	UpdateUsage(context.Context, *UpdateUsageRequest) (*UpdateUsageResponse, error)
 	// GetUsage возвращает текущее потребление субъекта.
-	// Ошибки: NOT_FOUND (субъект не найден).
+	// Отсутствующий субъект имеет нулевой расход.
 	GetUsage(context.Context, *GetUsageRequest) (*GetUsageResponse, error)
 	// SetQuota устанавливает лимиты для субъекта.
 	// -1 означает "без ограничений" (unlimited).
@@ -234,6 +204,12 @@ type QuotaServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedQuotaServiceServer struct{}
 
+func (UnimplementedQuotaServiceServer) ReserveUpload(context.Context, *ReserveUploadRequest) (*CheckQuotaResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReserveUpload not implemented")
+}
+func (UnimplementedQuotaServiceServer) CreateBucket(context.Context, *CreateBucketRequest) (*CreateBucketResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateBucket not implemented")
+}
 func (UnimplementedQuotaServiceServer) CheckQuota(context.Context, *CheckQuotaRequest) (*CheckQuotaResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckQuota not implemented")
 }
@@ -274,6 +250,42 @@ func RegisterQuotaServiceServer(s grpc.ServiceRegistrar, srv QuotaServiceServer)
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&QuotaService_ServiceDesc, srv)
+}
+
+func _QuotaService_ReserveUpload_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReserveUploadRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QuotaServiceServer).ReserveUpload(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: QuotaService_ReserveUpload_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QuotaServiceServer).ReserveUpload(ctx, req.(*ReserveUploadRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _QuotaService_CreateBucket_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateBucketRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QuotaServiceServer).CreateBucket(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: QuotaService_CreateBucket_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QuotaServiceServer).CreateBucket(ctx, req.(*CreateBucketRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _QuotaService_CheckQuota_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -410,6 +422,14 @@ var QuotaService_ServiceDesc = grpc.ServiceDesc{
 	HandlerType: (*QuotaServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
+			MethodName: "ReserveUpload",
+			Handler:    _QuotaService_ReserveUpload_Handler,
+		},
+		{
+			MethodName: "CreateBucket",
+			Handler:    _QuotaService_CreateBucket_Handler,
+		},
+		{
 			MethodName: "CheckQuota",
 			Handler:    _QuotaService_CheckQuota_Handler,
 		},
@@ -436,6 +456,188 @@ var QuotaService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HealthCheck",
 			Handler:    _QuotaService_HealthCheck_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "quota.proto",
+}
+
+const (
+	QuotaLedger_Reserve_FullMethodName             = "/opens3.quota.v1.QuotaLedger/Reserve"
+	QuotaLedger_ReadUsage_FullMethodName           = "/opens3.quota.v1.QuotaLedger/ReadUsage"
+	QuotaLedger_CreateLimitedBucket_FullMethodName = "/opens3.quota.v1.QuotaLedger/CreateLimitedBucket"
+)
+
+// QuotaLedgerClient is the client API for QuotaLedger service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Internal service implemented by Metadata. Only Quota supplies the limits.
+type QuotaLedgerClient interface {
+	Reserve(ctx context.Context, in *ReserveRequest, opts ...grpc.CallOption) (*CheckQuotaResponse, error)
+	ReadUsage(ctx context.Context, in *GetUsageRequest, opts ...grpc.CallOption) (*GetUsageResponse, error)
+	CreateLimitedBucket(ctx context.Context, in *CreateLimitedBucketRequest, opts ...grpc.CallOption) (*CreateBucketResponse, error)
+}
+
+type quotaLedgerClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewQuotaLedgerClient(cc grpc.ClientConnInterface) QuotaLedgerClient {
+	return &quotaLedgerClient{cc}
+}
+
+func (c *quotaLedgerClient) Reserve(ctx context.Context, in *ReserveRequest, opts ...grpc.CallOption) (*CheckQuotaResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CheckQuotaResponse)
+	err := c.cc.Invoke(ctx, QuotaLedger_Reserve_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *quotaLedgerClient) ReadUsage(ctx context.Context, in *GetUsageRequest, opts ...grpc.CallOption) (*GetUsageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetUsageResponse)
+	err := c.cc.Invoke(ctx, QuotaLedger_ReadUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *quotaLedgerClient) CreateLimitedBucket(ctx context.Context, in *CreateLimitedBucketRequest, opts ...grpc.CallOption) (*CreateBucketResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateBucketResponse)
+	err := c.cc.Invoke(ctx, QuotaLedger_CreateLimitedBucket_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// QuotaLedgerServer is the server API for QuotaLedger service.
+// All implementations must embed UnimplementedQuotaLedgerServer
+// for forward compatibility.
+//
+// Internal service implemented by Metadata. Only Quota supplies the limits.
+type QuotaLedgerServer interface {
+	Reserve(context.Context, *ReserveRequest) (*CheckQuotaResponse, error)
+	ReadUsage(context.Context, *GetUsageRequest) (*GetUsageResponse, error)
+	CreateLimitedBucket(context.Context, *CreateLimitedBucketRequest) (*CreateBucketResponse, error)
+	mustEmbedUnimplementedQuotaLedgerServer()
+}
+
+// UnimplementedQuotaLedgerServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedQuotaLedgerServer struct{}
+
+func (UnimplementedQuotaLedgerServer) Reserve(context.Context, *ReserveRequest) (*CheckQuotaResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Reserve not implemented")
+}
+func (UnimplementedQuotaLedgerServer) ReadUsage(context.Context, *GetUsageRequest) (*GetUsageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReadUsage not implemented")
+}
+func (UnimplementedQuotaLedgerServer) CreateLimitedBucket(context.Context, *CreateLimitedBucketRequest) (*CreateBucketResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateLimitedBucket not implemented")
+}
+func (UnimplementedQuotaLedgerServer) mustEmbedUnimplementedQuotaLedgerServer() {}
+func (UnimplementedQuotaLedgerServer) testEmbeddedByValue()                     {}
+
+// UnsafeQuotaLedgerServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to QuotaLedgerServer will
+// result in compilation errors.
+type UnsafeQuotaLedgerServer interface {
+	mustEmbedUnimplementedQuotaLedgerServer()
+}
+
+func RegisterQuotaLedgerServer(s grpc.ServiceRegistrar, srv QuotaLedgerServer) {
+	// If the following call panics, it indicates UnimplementedQuotaLedgerServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&QuotaLedger_ServiceDesc, srv)
+}
+
+func _QuotaLedger_Reserve_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReserveRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QuotaLedgerServer).Reserve(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: QuotaLedger_Reserve_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QuotaLedgerServer).Reserve(ctx, req.(*ReserveRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _QuotaLedger_ReadUsage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetUsageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QuotaLedgerServer).ReadUsage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: QuotaLedger_ReadUsage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QuotaLedgerServer).ReadUsage(ctx, req.(*GetUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _QuotaLedger_CreateLimitedBucket_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateLimitedBucketRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QuotaLedgerServer).CreateLimitedBucket(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: QuotaLedger_CreateLimitedBucket_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QuotaLedgerServer).CreateLimitedBucket(ctx, req.(*CreateLimitedBucketRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// QuotaLedger_ServiceDesc is the grpc.ServiceDesc for QuotaLedger service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var QuotaLedger_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "opens3.quota.v1.QuotaLedger",
+	HandlerType: (*QuotaLedgerServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "Reserve",
+			Handler:    _QuotaLedger_Reserve_Handler,
+		},
+		{
+			MethodName: "ReadUsage",
+			Handler:    _QuotaLedger_ReadUsage_Handler,
+		},
+		{
+			MethodName: "CreateLimitedBucket",
+			Handler:    _QuotaLedger_CreateLimitedBucket_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

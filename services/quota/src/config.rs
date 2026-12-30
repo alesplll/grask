@@ -9,6 +9,7 @@ static CFG: OnceLock<Config> = OnceLock::new();
 pub struct Config {
     // gRPC
     pub grpc_port: u16,
+    pub metadata_addr: String,
 
     // Redis
     pub redis_host: String,
@@ -38,6 +39,7 @@ impl Config {
     fn load() -> Self {
         Self {
             grpc_port: var_parse("GRPC_PORT", 50055),
+            metadata_addr: var("METADATA_GRPC_ADDR", "127.0.0.1:50052"),
 
             redis_host: var("REDIS_HOST", "localhost"),
             redis_port: var_parse("REDIS_PORT", 6379),

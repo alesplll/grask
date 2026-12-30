@@ -26,30 +26,8 @@ if _version_not_supported:
 
 
 class QuotaServiceStub(object):
-    """QuotaService — сервис управления квотами хранилища.
-    Отвечает на вопрос: "есть ли у субъекта достаточно квоты для операции?"
-    Вызывается Gateway ДО выполнения операции (CheckQuota) и ПОСЛЕ (UpdateUsage).
-
-    Порт: 50055 (конфигурируется через GRPC_PORT)
-    Реализация: Rust (tonic + tokio)
-
-    Хранилище:
-    In-memory: DashMap<subject_id, UsageEntry> + DashMap<subject_id, QuotaEntry>
-    Persistence: Redis (AOF) с периодическим flush каждые 5s (только dirty entries)
-
-    Kafka (async backup):
-    Потребляет ← object-stored:        backup-инкремент usage
-    Потребляет ← object-deleted:       декремент usage
-    Потребляет ← bucket-deleted:       очистка квот бакета
-    Потребляет ← quota-limits-changed: обновление лимитов в памяти
-    Потребляет ← user-deleted:         удаление всех данных пользователя
-
-    Маппинг S3-операций:
-    PutObject:    CheckQuota(user + bucket, Δbytes=size, Δobjects=1) → UpdateUsage
-    DeleteObject: UpdateUsage(user + bucket, Δbytes=-size, Δobjects=-1)
-    CreateBucket: CheckQuota(user, Δbuckets=1) → UpdateUsage
-    DeleteBucket: UpdateUsage(user, Δbuckets=-1)
-    Get/List/Head: квота не проверяется
+    """For catalog subjects (user:<uuid>, bucket:<uuid>) usage is derived from
+    Metadata. A pending version and its bytes are charged until abort or deletion.
     """
 
     def __init__(self, channel):
@@ -58,6 +36,16 @@ class QuotaServiceStub(object):
         Args:
             channel: A grpc.Channel.
         """
+        self.ReserveUpload = channel.unary_unary(
+                '/opens3.quota.v1.QuotaService/ReserveUpload',
+                request_serializer=quota__pb2.ReserveUploadRequest.SerializeToString,
+                response_deserializer=quota__pb2.CheckQuotaResponse.FromString,
+                _registered_method=True)
+        self.CreateBucket = channel.unary_unary(
+                '/opens3.quota.v1.QuotaService/CreateBucket',
+                request_serializer=quota__pb2.CreateBucketRequest.SerializeToString,
+                response_deserializer=quota__pb2.CreateBucketResponse.FromString,
+                _registered_method=True)
         self.CheckQuota = channel.unary_unary(
                 '/opens3.quota.v1.QuotaService/CheckQuota',
                 request_serializer=quota__pb2.CheckQuotaRequest.SerializeToString,
@@ -96,46 +84,33 @@ class QuotaServiceStub(object):
 
 
 class QuotaServiceServicer(object):
-    """QuotaService — сервис управления квотами хранилища.
-    Отвечает на вопрос: "есть ли у субъекта достаточно квоты для операции?"
-    Вызывается Gateway ДО выполнения операции (CheckQuota) и ПОСЛЕ (UpdateUsage).
-
-    Порт: 50055 (конфигурируется через GRPC_PORT)
-    Реализация: Rust (tonic + tokio)
-
-    Хранилище:
-    In-memory: DashMap<subject_id, UsageEntry> + DashMap<subject_id, QuotaEntry>
-    Persistence: Redis (AOF) с периодическим flush каждые 5s (только dirty entries)
-
-    Kafka (async backup):
-    Потребляет ← object-stored:        backup-инкремент usage
-    Потребляет ← object-deleted:       декремент usage
-    Потребляет ← bucket-deleted:       очистка квот бакета
-    Потребляет ← quota-limits-changed: обновление лимитов в памяти
-    Потребляет ← user-deleted:         удаление всех данных пользователя
-
-    Маппинг S3-операций:
-    PutObject:    CheckQuota(user + bucket, Δbytes=size, Δobjects=1) → UpdateUsage
-    DeleteObject: UpdateUsage(user + bucket, Δbytes=-size, Δobjects=-1)
-    CreateBucket: CheckQuota(user, Δbuckets=1) → UpdateUsage
-    DeleteBucket: UpdateUsage(user, Δbuckets=-1)
-    Get/List/Head: квота не проверяется
+    """For catalog subjects (user:<uuid>, bucket:<uuid>) usage is derived from
+    Metadata. A pending version and its bytes are charged until abort or deletion.
     """
 
+    def ReserveUpload(self, request, context):
+        """Reserve the absolute byte count before sending data to Storage.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateBucket(self, request, context):
+        """Create and charge one bucket atomically under its owner's limit.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def CheckQuota(self, request, context):
-        """CheckQuota проверяет, есть ли у субъекта квота для выполнения операции.
-        Атомарно резервирует ресурс (reserve-and-rollback при превышении).
-        Вызывается синхронно ДО выполнения операции.
-        Ошибки: INVALID_ARGUMENT (пустой subject_id или нулевой delta).
+        """Legacy delta API for subjects outside the object catalog.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def UpdateUsage(self, request, context):
-        """UpdateUsage обновляет потребление субъекта.
-        Fire-and-forget: Gateway вызывает после успешной операции.
-        delta может быть отрицательным (удаление объекта/бакета).
+        """Legacy delta API. Catalog usage changes only through Metadata.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -143,7 +118,7 @@ class QuotaServiceServicer(object):
 
     def GetUsage(self, request, context):
         """GetUsage возвращает текущее потребление субъекта.
-        Ошибки: NOT_FOUND (субъект не найден).
+        Отсутствующий субъект имеет нулевой расход.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -186,6 +161,16 @@ class QuotaServiceServicer(object):
 
 def add_QuotaServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
+            'ReserveUpload': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReserveUpload,
+                    request_deserializer=quota__pb2.ReserveUploadRequest.FromString,
+                    response_serializer=quota__pb2.CheckQuotaResponse.SerializeToString,
+            ),
+            'CreateBucket': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateBucket,
+                    request_deserializer=quota__pb2.CreateBucketRequest.FromString,
+                    response_serializer=quota__pb2.CreateBucketResponse.SerializeToString,
+            ),
             'CheckQuota': grpc.unary_unary_rpc_method_handler(
                     servicer.CheckQuota,
                     request_deserializer=quota__pb2.CheckQuotaRequest.FromString,
@@ -230,31 +215,63 @@ def add_QuotaServiceServicer_to_server(servicer, server):
 
  # This class is part of an EXPERIMENTAL API.
 class QuotaService(object):
-    """QuotaService — сервис управления квотами хранилища.
-    Отвечает на вопрос: "есть ли у субъекта достаточно квоты для операции?"
-    Вызывается Gateway ДО выполнения операции (CheckQuota) и ПОСЛЕ (UpdateUsage).
-
-    Порт: 50055 (конфигурируется через GRPC_PORT)
-    Реализация: Rust (tonic + tokio)
-
-    Хранилище:
-    In-memory: DashMap<subject_id, UsageEntry> + DashMap<subject_id, QuotaEntry>
-    Persistence: Redis (AOF) с периодическим flush каждые 5s (только dirty entries)
-
-    Kafka (async backup):
-    Потребляет ← object-stored:        backup-инкремент usage
-    Потребляет ← object-deleted:       декремент usage
-    Потребляет ← bucket-deleted:       очистка квот бакета
-    Потребляет ← quota-limits-changed: обновление лимитов в памяти
-    Потребляет ← user-deleted:         удаление всех данных пользователя
-
-    Маппинг S3-операций:
-    PutObject:    CheckQuota(user + bucket, Δbytes=size, Δobjects=1) → UpdateUsage
-    DeleteObject: UpdateUsage(user + bucket, Δbytes=-size, Δobjects=-1)
-    CreateBucket: CheckQuota(user, Δbuckets=1) → UpdateUsage
-    DeleteBucket: UpdateUsage(user, Δbuckets=-1)
-    Get/List/Head: квота не проверяется
+    """For catalog subjects (user:<uuid>, bucket:<uuid>) usage is derived from
+    Metadata. A pending version and its bytes are charged until abort or deletion.
     """
+
+    @staticmethod
+    def ReserveUpload(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/opens3.quota.v1.QuotaService/ReserveUpload',
+            quota__pb2.ReserveUploadRequest.SerializeToString,
+            quota__pb2.CheckQuotaResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateBucket(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/opens3.quota.v1.QuotaService/CreateBucket',
+            quota__pb2.CreateBucketRequest.SerializeToString,
+            quota__pb2.CreateBucketResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
 
     @staticmethod
     def CheckQuota(request,
@@ -435,6 +452,167 @@ class QuotaService(object):
             '/opens3.quota.v1.QuotaService/HealthCheck',
             quota__pb2.HealthCheckRequest.SerializeToString,
             quota__pb2.HealthCheckResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
+class QuotaLedgerStub(object):
+    """Internal service implemented by Metadata. Only Quota supplies the limits.
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.Reserve = channel.unary_unary(
+                '/opens3.quota.v1.QuotaLedger/Reserve',
+                request_serializer=quota__pb2.ReserveRequest.SerializeToString,
+                response_deserializer=quota__pb2.CheckQuotaResponse.FromString,
+                _registered_method=True)
+        self.ReadUsage = channel.unary_unary(
+                '/opens3.quota.v1.QuotaLedger/ReadUsage',
+                request_serializer=quota__pb2.GetUsageRequest.SerializeToString,
+                response_deserializer=quota__pb2.GetUsageResponse.FromString,
+                _registered_method=True)
+        self.CreateLimitedBucket = channel.unary_unary(
+                '/opens3.quota.v1.QuotaLedger/CreateLimitedBucket',
+                request_serializer=quota__pb2.CreateLimitedBucketRequest.SerializeToString,
+                response_deserializer=quota__pb2.CreateBucketResponse.FromString,
+                _registered_method=True)
+
+
+class QuotaLedgerServicer(object):
+    """Internal service implemented by Metadata. Only Quota supplies the limits.
+    """
+
+    def Reserve(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ReadUsage(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def CreateLimitedBucket(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_QuotaLedgerServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'Reserve': grpc.unary_unary_rpc_method_handler(
+                    servicer.Reserve,
+                    request_deserializer=quota__pb2.ReserveRequest.FromString,
+                    response_serializer=quota__pb2.CheckQuotaResponse.SerializeToString,
+            ),
+            'ReadUsage': grpc.unary_unary_rpc_method_handler(
+                    servicer.ReadUsage,
+                    request_deserializer=quota__pb2.GetUsageRequest.FromString,
+                    response_serializer=quota__pb2.GetUsageResponse.SerializeToString,
+            ),
+            'CreateLimitedBucket': grpc.unary_unary_rpc_method_handler(
+                    servicer.CreateLimitedBucket,
+                    request_deserializer=quota__pb2.CreateLimitedBucketRequest.FromString,
+                    response_serializer=quota__pb2.CreateBucketResponse.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'opens3.quota.v1.QuotaLedger', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('opens3.quota.v1.QuotaLedger', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class QuotaLedger(object):
+    """Internal service implemented by Metadata. Only Quota supplies the limits.
+    """
+
+    @staticmethod
+    def Reserve(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/opens3.quota.v1.QuotaLedger/Reserve',
+            quota__pb2.ReserveRequest.SerializeToString,
+            quota__pb2.CheckQuotaResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ReadUsage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/opens3.quota.v1.QuotaLedger/ReadUsage',
+            quota__pb2.GetUsageRequest.SerializeToString,
+            quota__pb2.GetUsageResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def CreateLimitedBucket(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/opens3.quota.v1.QuotaLedger/CreateLimitedBucket',
+            quota__pb2.CreateLimitedBucketRequest.SerializeToString,
+            quota__pb2.CreateBucketResponse.FromString,
             options,
             channel_credentials,
             insecure,

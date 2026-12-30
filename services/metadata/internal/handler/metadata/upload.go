@@ -114,6 +114,9 @@ func (h *uploadHandler) CommitUpload(ctx context.Context, req *pb.CommitUploadRe
 			return nil
 		}
 
+		if op.ReservedBytes != object.SizeBytes {
+			return errReservation
+		}
 		version, err := h.journal.Finalize(ctx, op, object)
 		if err != nil {
 			return err

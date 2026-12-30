@@ -31,18 +31,93 @@ use proto::{
     UpdateUsageResponse,
 };
 
+use proto::quota_ledger_client::QuotaLedgerClient;
+use tonic::transport::Channel;
+
+// UUID subjects belong to the catalog. Never serve them from a stale Redis
+// snapshot or allow a legacy delta to create a second source of truth.
+fn managed(subject: &str) -> bool {
+    matches!(subject.split_once(':'), Some(("user" | "bucket", id)) if uuid::Uuid::parse_str(id).is_ok())
+}
+
 pub struct GrpcHandler<R: QuotaRepository> {
     service: Arc<QuotaService<R>>,
+    ledger: QuotaLedgerClient<Channel>,
 }
 
 impl<R: QuotaRepository> GrpcHandler<R> {
-    pub fn new(service: Arc<QuotaService<R>>) -> Self {
-        Self { service }
+    pub fn new(service: Arc<QuotaService<R>>, channel: Channel) -> Self {
+        Self {
+            service,
+            ledger: QuotaLedgerClient::new(channel),
+        }
+    }
+
+    async fn limits(&self, subject: &str) -> Result<GetQuotaResponse, Status> {
+        let cfg = crate::config::get();
+        let limit = self
+            .service
+            .persisted_limit(subject)
+            .await
+            .map_err(|_| Status::unavailable("quota limits unavailable"))?
+            .unwrap_or_else(|| {
+                if subject.starts_with("user:") {
+                    QuotaEntry {
+                        bytes_limit: cfg.default_user_bytes_limit,
+                        objects_limit: cfg.default_user_objects_limit,
+                        buckets_limit: cfg.default_user_buckets_limit,
+                    }
+                } else {
+                    QuotaEntry {
+                        bytes_limit: cfg.default_bucket_bytes_limit,
+                        objects_limit: cfg.default_bucket_objects_limit,
+                        buckets_limit: -1,
+                    }
+                }
+            });
+        Ok(GetQuotaResponse {
+            bytes_limit: limit.bytes_limit,
+            objects_limit: limit.objects_limit,
+            buckets_limit: limit.buckets_limit,
+        })
     }
 }
 
 #[tonic::async_trait]
 impl<R: QuotaRepository> QuotaServiceTrait for GrpcHandler<R> {
+    async fn reserve_upload(
+        &self,
+        request: Request<proto::ReserveUploadRequest>,
+    ) -> Result<Response<CheckQuotaResponse>, Status> {
+        let upload = request.into_inner();
+        let owner_key = format!("user:{}", upload.owner_id);
+        let bucket_key = format!("bucket:{}", upload.bucket_id);
+        let (owner, bucket) = tokio::try_join!(self.limits(&owner_key), self.limits(&bucket_key))?;
+        self.ledger
+            .clone()
+            .reserve(proto::ReserveRequest {
+                upload: Some(upload),
+                owner_limits: Some(owner),
+                bucket_limits: Some(bucket),
+            })
+            .await
+    }
+
+    async fn create_bucket(
+        &self,
+        request: Request<proto::CreateBucketRequest>,
+    ) -> Result<Response<proto::CreateBucketResponse>, Status> {
+        let bucket = request.into_inner();
+        let limits = self.limits(&format!("user:{}", bucket.owner_id)).await?;
+        self.ledger
+            .clone()
+            .create_limited_bucket(proto::CreateLimitedBucketRequest {
+                bucket: Some(bucket),
+                buckets_limit: limits.buckets_limit,
+            })
+            .await
+    }
+
     #[instrument(
         skip(self, request), name = "grpc.check_quota",
         fields(subject_id = tracing::field::Empty, allowed = tracing::field::Empty)
@@ -55,6 +130,11 @@ impl<R: QuotaRepository> QuotaServiceTrait for GrpcHandler<R> {
         let span = tracing::Span::current();
         span.record("subject_id", req.subject_id.as_str());
 
+        if managed(&req.subject_id) || managed(&req.bucket_id) {
+            return Err(Status::failed_precondition(
+                "catalog usage requires an upload operation",
+            ));
+        }
         let delta = proto_delta_to_domain(req.delta.unwrap_or_default());
         let bucket_id = if req.bucket_id.is_empty() {
             None
@@ -96,6 +176,11 @@ impl<R: QuotaRepository> QuotaServiceTrait for GrpcHandler<R> {
         let req = request.into_inner();
         tracing::Span::current().record("subject_id", req.subject_id.as_str());
 
+        if managed(&req.subject_id) || managed(&req.bucket_id) {
+            return Err(Status::failed_precondition(
+                "catalog usage requires an upload operation",
+            ));
+        }
         let delta = proto_delta_to_domain(req.delta.unwrap_or_default());
         let bucket_id = if req.bucket_id.is_empty() {
             None
@@ -124,6 +209,9 @@ impl<R: QuotaRepository> QuotaServiceTrait for GrpcHandler<R> {
         let req = request.into_inner();
         tracing::Span::current().record("subject_id", req.subject_id.as_str());
 
+        if managed(&req.subject_id) {
+            return self.ledger.clone().read_usage(req).await;
+        }
         let usage = self
             .service
             .get_usage(&req.subject_id)
@@ -149,6 +237,12 @@ impl<R: QuotaRepository> QuotaServiceTrait for GrpcHandler<R> {
         let req = request.into_inner();
         tracing::Span::current().record("subject_id", req.subject_id.as_str());
 
+        if [req.bytes_limit, req.objects_limit, req.buckets_limit]
+            .iter()
+            .any(|n| *n < -1)
+        {
+            return Err(Status::invalid_argument("limit must be -1 or nonnegative"));
+        }
         let quota = QuotaEntry {
             bytes_limit: req.bytes_limit,
             objects_limit: req.objects_limit,
@@ -177,7 +271,12 @@ impl<R: QuotaRepository> QuotaServiceTrait for GrpcHandler<R> {
         let req = request.into_inner();
         tracing::Span::current().record("subject_id", req.subject_id.as_str());
 
-        match self.service.get_quota(&req.subject_id).await {
+        let result = if managed(&req.subject_id) {
+            self.service.persisted_limit(&req.subject_id).await
+        } else {
+            self.service.get_quota(&req.subject_id).await
+        };
+        match result {
             Ok(Some(quota)) => Ok(Response::new(GetQuotaResponse {
                 bytes_limit: quota.bytes_limit,
                 objects_limit: quota.objects_limit,

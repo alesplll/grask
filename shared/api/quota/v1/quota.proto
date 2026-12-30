@@ -4,44 +4,22 @@ package opens3.quota.v1;
 
 option go_package = "github.com/alesplll/grask/shared/pkg/go/quota/v1;quotav1";
 
-// QuotaService — сервис управления квотами хранилища.
-// Отвечает на вопрос: "есть ли у субъекта достаточно квоты для операции?"
-// Вызывается Gateway ДО выполнения операции (CheckQuota) и ПОСЛЕ (UpdateUsage).
-//
-// Порт: 50055 (конфигурируется через GRPC_PORT)
-// Реализация: Rust (tonic + tokio)
-//
-// Хранилище:
-//   In-memory: DashMap<subject_id, UsageEntry> + DashMap<subject_id, QuotaEntry>
-//   Persistence: Redis (AOF) с периодическим flush каждые 5s (только dirty entries)
-//
-// Kafka (async backup):
-//   Потребляет ← object-stored:        backup-инкремент usage
-//   Потребляет ← object-deleted:       декремент usage
-//   Потребляет ← bucket-deleted:       очистка квот бакета
-//   Потребляет ← quota-limits-changed: обновление лимитов в памяти
-//   Потребляет ← user-deleted:         удаление всех данных пользователя
-//
-// Маппинг S3-операций:
-//   PutObject:    CheckQuota(user + bucket, Δbytes=size, Δobjects=1) → UpdateUsage
-//   DeleteObject: UpdateUsage(user + bucket, Δbytes=-size, Δobjects=-1)
-//   CreateBucket: CheckQuota(user, Δbuckets=1) → UpdateUsage
-//   DeleteBucket: UpdateUsage(user, Δbuckets=-1)
-//   Get/List/Head: квота не проверяется
+// For catalog subjects (user:<uuid>, bucket:<uuid>) usage is derived from
+// Metadata. A pending version and its bytes are charged until abort or deletion.
 service QuotaService {
-  // CheckQuota проверяет, есть ли у субъекта квота для выполнения операции.
-  // Атомарно резервирует ресурс (reserve-and-rollback при превышении).
-  // Вызывается синхронно ДО выполнения операции.
-  // Ошибки: INVALID_ARGUMENT (пустой subject_id или нулевой delta).
+  // Reserve the absolute byte count before sending data to Storage.
+  rpc ReserveUpload(ReserveUploadRequest) returns (CheckQuotaResponse);
+  // Create and charge one bucket atomically under its owner's limit.
+  rpc CreateBucket(CreateBucketRequest) returns (CreateBucketResponse);
+
+  // Legacy delta API for subjects outside the object catalog.
   rpc CheckQuota(CheckQuotaRequest) returns (CheckQuotaResponse);
 
-  // UpdateUsage обновляет потребление субъекта.
-  // Fire-and-forget: Gateway вызывает после успешной операции.
-  // delta может быть отрицательным (удаление объекта/бакета).
+  // Legacy delta API. Catalog usage changes only through Metadata.
   rpc UpdateUsage(UpdateUsageRequest) returns (UpdateUsageResponse);
 
   // GetUsage возвращает текущее потребление субъекта.
-  // Ошибки: NOT_FOUND (субъект не найден).
+  // Отсутствующий субъект имеет нулевой расход.
   rpc GetUsage(GetUsageRequest) returns (GetUsageResponse);
 
   // SetQuota устанавливает лимиты для субъекта.
@@ -85,7 +63,7 @@ message CheckQuotaRequest {
   // Идентификатор субъекта (пользователя). Формат: "user:{uuid}".
   string subject_id = 1;
 
-  // Идентификатор бакета. Формат: "bucket:{name}".
+  // Идентификатор бакета. Формат: "bucket:{uuid}".
   // Если непустой — проверяется также квота бакета.
   // При PutObject: обязателен; при CreateBucket: пустой (бакет ещё не существует).
   string bucket_id = 2;
@@ -110,7 +88,7 @@ message CheckQuotaResponse {
 // DenyCode — структурированная причина отказа.
 // Используется Gateway для маппинга на HTTP статус коды:
 //   USER_STORAGE_EXCEEDED / BUCKET_STORAGE_EXCEEDED → 507 Insufficient Storage
-//   USER_BUCKET_LIMIT_REACHED / USER_OBJECT_LIMIT_REACHED → 400 Bad Request (TooManyBuckets)
+//   Gateway maps exhausted quotas to 507 QuotaExceeded.
 enum DenyCode {
   DENY_CODE_UNSPECIFIED              = 0;
   DENY_CODE_USER_STORAGE_EXCEEDED    = 1; // HTTP 507
@@ -125,7 +103,7 @@ message UpdateUsageRequest {
   // Идентификатор субъекта. Формат: "user:{uuid}".
   string subject_id = 1;
 
-  // Идентификатор бакета. Формат: "bucket:{name}".
+  // Идентификатор бакета. Формат: "bucket:{uuid}".
   // Если непустой — обновляется также потребление бакета.
   string bucket_id = 2;
 
@@ -139,7 +117,7 @@ message UpdateUsageResponse {}
 // ─── GetUsage ─────────────────────────────────────────────────────────────────
 
 message GetUsageRequest {
-  // Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{name}".
+  // Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{uuid}".
   string subject_id = 1;
 }
 
@@ -150,7 +128,7 @@ message GetUsageResponse {
 // ─── SetQuota ─────────────────────────────────────────────────────────────────
 
 message SetQuotaRequest {
-  // Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{name}".
+  // Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{uuid}".
   string subject_id = 1;
 
   // Лимиты в байтах. -1 = без ограничений.
@@ -182,7 +160,7 @@ message GetQuotaResponse {
 // ─── DeleteSubject ────────────────────────────────────────────────────────────
 
 message DeleteSubjectRequest {
-  // Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{name}".
+  // Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{uuid}".
   string subject_id = 1;
 }
 
@@ -203,4 +181,41 @@ message HealthCheckResponse {
     NOT_SERVING = 2;
   }
   ServingStatus status = 1;
+}
+
+// Internal service implemented by Metadata. Only Quota supplies the limits.
+service QuotaLedger {
+  rpc Reserve(ReserveRequest) returns (CheckQuotaResponse);
+  rpc ReadUsage(GetUsageRequest) returns (GetUsageResponse);
+  rpc CreateLimitedBucket(CreateLimitedBucketRequest) returns (CreateBucketResponse);
+}
+
+message ReserveUploadRequest {
+  string owner_id = 1;
+  string bucket_id = 2;
+  string operation_id = 3;
+  string version_id = 4;
+  // Absolute high-water mark, never a delta. One object per operation.
+  int64 bytes = 5;
+}
+
+message ReserveRequest {
+  ReserveUploadRequest upload = 1;
+  GetQuotaResponse owner_limits = 2;
+  GetQuotaResponse bucket_limits = 3;
+}
+
+message CreateBucketRequest {
+  string owner_id = 1;
+  string name = 2;
+}
+
+message CreateLimitedBucketRequest {
+  CreateBucketRequest bucket = 1;
+  int64 buckets_limit = 2;
+}
+
+message CreateBucketResponse {
+  string bucket_id = 1;
+  bool denied = 2;
 }
