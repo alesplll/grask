@@ -53,10 +53,10 @@ type QuotaServiceClient interface {
 	// Используется административными инструментами.
 	SetQuota(ctx context.Context, in *SetQuotaRequest, opts ...grpc.CallOption) (*SetQuotaResponse, error)
 	// GetQuota возвращает текущие лимиты субъекта.
-	// Ошибки: NOT_FOUND (лимиты не заданы — субъект unlimited).
+	// NOT_FOUND означает отсутствие явных лимитов. Действуют настройки по умолчанию.
 	GetQuota(ctx context.Context, in *GetQuotaRequest, opts ...grpc.CallOption) (*GetQuotaResponse, error)
-	// DeleteSubject удаляет все данные квоты для субъекта (usage + limits).
-	// Вызывается при удалении пользователя или бакета.
+	// DeleteSubject удаляет явные лимиты и устаревшие счётчики Redis.
+	// Расход по каталогу Metadata сохраняется.
 	// Ошибки: INVALID_ARGUMENT (пустой subject_id).
 	DeleteSubject(ctx context.Context, in *DeleteSubjectRequest, opts ...grpc.CallOption) (*DeleteSubjectResponse, error)
 	// HealthCheck — стандартный gRPC Health Checking Protocol.
@@ -185,10 +185,10 @@ type QuotaServiceServer interface {
 	// Используется административными инструментами.
 	SetQuota(context.Context, *SetQuotaRequest) (*SetQuotaResponse, error)
 	// GetQuota возвращает текущие лимиты субъекта.
-	// Ошибки: NOT_FOUND (лимиты не заданы — субъект unlimited).
+	// NOT_FOUND означает отсутствие явных лимитов. Действуют настройки по умолчанию.
 	GetQuota(context.Context, *GetQuotaRequest) (*GetQuotaResponse, error)
-	// DeleteSubject удаляет все данные квоты для субъекта (usage + limits).
-	// Вызывается при удалении пользователя или бакета.
+	// DeleteSubject удаляет явные лимиты и устаревшие счётчики Redis.
+	// Расход по каталогу Metadata сохраняется.
 	// Ошибки: INVALID_ARGUMENT (пустой subject_id).
 	DeleteSubject(context.Context, *DeleteSubjectRequest) (*DeleteSubjectResponse, error)
 	// HealthCheck — стандартный gRPC Health Checking Protocol.

@@ -135,15 +135,15 @@ class QuotaServiceServicer(object):
 
     def GetQuota(self, request, context):
         """GetQuota возвращает текущие лимиты субъекта.
-        Ошибки: NOT_FOUND (лимиты не заданы — субъект unlimited).
+        NOT_FOUND означает отсутствие явных лимитов. Действуют настройки по умолчанию.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
     def DeleteSubject(self, request, context):
-        """DeleteSubject удаляет все данные квоты для субъекта (usage + limits).
-        Вызывается при удалении пользователя или бакета.
+        """DeleteSubject удаляет явные лимиты и устаревшие счётчики Redis.
+        Расход по каталогу Metadata сохраняется.
         Ошибки: INVALID_ARGUMENT (пустой subject_id).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)

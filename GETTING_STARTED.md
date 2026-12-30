@@ -28,13 +28,11 @@ docker compose --profile services ps -a
 
 - одноразовые `migrator-users` и `migrator-metadata`;
 - `users`, `auth`, `authz`, `authz-invalidator`, `authz-cleanup`, `storage-cleanup`, `metadata`, `storage`, `quota`, `gateway`;
-- PostgreSQL для Users и Metadata, Redis, Neo4j, ZooKeeper и Kafka.
+- PostgreSQL для Users и Metadata, Redis для Auth и AuthZ, отдельный `quota-redis` с томом `quota-limits`, Neo4j, ZooKeeper и Kafka.
 
 Для запуска Gateway с одним узлом Storage используйте
 `make up-gateway`. Команда также поднимет Auth, Users, AuthZ, Quota, зависимости Metadata, оба обработчика
-очистки, `authz-invalidator`, Neo4j и Redis. При обновлении сначала примените
-[миграции Metadata](services/metadata/README.md), включая `20261226000000_upload_operations.sql`, обновите Metadata и Storage, запустите Quota и только затем обновите Gateway.
-Старый сервер игнорирует выбор версии при удалении.
+очистки, `authz-invalidator`, Neo4j и Redis. Перед обновлением существующей установки [перенесите явные лимиты](services/quota/README.md#обновление-существующего-стенда) до остановки старого Redis. Для PUT требуется миграция Metadata `20261230000000_catalog_quota.sql` и совместимое обновление Metadata, Quota и Gateway. При переходе со старых версий обновите также Storage до запуска Gateway. Старый сервер игнорирует выбор версии при удалении.
 Neo4j запускается без скачивания плагинов. Для экспериментов с Graph Data Science задайте в окружении Compose `NEO4J_PLUGINS='["graph-data-science"]'`. Для этого нужен доступ к серверу плагинов.
 Kafka ожидает успешной проверки готовности ZooKeeper перед запуском.
 Для обновления стенда с существующими данными сначала прочитайте [порядок миграции загрузок](services/metadata/README.md#повтор-загрузки-и-восстановление-результата). Compose создаёт тома `storage-receipts` и `authz-receipts` для учёта обработанных команд очистки.

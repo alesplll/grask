@@ -28,11 +28,11 @@ service QuotaService {
   rpc SetQuota(SetQuotaRequest) returns (SetQuotaResponse);
 
   // GetQuota возвращает текущие лимиты субъекта.
-  // Ошибки: NOT_FOUND (лимиты не заданы — субъект unlimited).
+  // NOT_FOUND означает отсутствие явных лимитов. Действуют настройки по умолчанию.
   rpc GetQuota(GetQuotaRequest) returns (GetQuotaResponse);
 
-  // DeleteSubject удаляет все данные квоты для субъекта (usage + limits).
-  // Вызывается при удалении пользователя или бакета.
+  // DeleteSubject удаляет явные лимиты и устаревшие счётчики Redis.
+  // Расход по каталогу Metadata сохраняется.
   // Ошибки: INVALID_ARGUMENT (пустой subject_id).
   rpc DeleteSubject(DeleteSubjectRequest) returns (DeleteSubjectResponse);
 
