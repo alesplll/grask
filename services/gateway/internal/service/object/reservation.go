@@ -7,38 +7,37 @@ import (
 
 	domainerrors "github.com/alesplll/grask/services/gateway/internal/errors/domain_errors"
 	quota "github.com/alesplll/grask/shared/pkg/go/quota/v1"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 type reservation struct {
-	service         quota.QuotaServiceClient
-	timeout         time.Duration
-	subject, bucket string
-	bytes, objects  int64
+	service                           quota.QuotaServiceClient
+	timeout                           time.Duration
+	owner, bucket, operation, version string
+	bytes                             int64
 }
 
-func (r *reservation) reserve(ctx context.Context, n, objects int64) error {
-	call, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-	response, err := r.service.CheckQuota(call, &quota.CheckQuotaRequest{SubjectId: r.subject, BucketId: r.bucket, Delta: &quota.ResourceDelta{Bytes: n, Objects: objects}})
-	if err != nil || response == nil {
-		return domainerrors.ErrQuotaUnavailable
-	}
-	if !response.Allowed {
-		return domainerrors.ErrQuotaExceeded
-	}
-	r.bytes += n
-	r.objects += objects
-	return nil
-}
-
-func (r *reservation) release(ctx context.Context) error {
-	if r.objects == 0 && r.bytes == 0 {
+// A lost response can be retried with the same absolute total. Never replay
+// the HTTP reader or a Storage write to recover a quota acknowledgement.
+func (r *reservation) reserve(ctx context.Context, n int64) error {
+	req := &quota.ReserveUploadRequest{OwnerId: r.owner, BucketId: r.bucket, OperationId: r.operation, VersionId: r.version, Bytes: r.bytes + n}
+	for attempt := 0; ; attempt++ {
+		call, cancel := context.WithTimeout(ctx, r.timeout)
+		response, err := r.service.ReserveUpload(call, req)
+		cancel()
+		if err != nil || response == nil {
+			if attempt == 0 && ctx.Err() == nil && (status.Code(err) == codes.Unavailable || status.Code(err) == codes.DeadlineExceeded) {
+				continue
+			}
+			return domainerrors.ErrQuotaUnavailable
+		}
+		if !response.Allowed {
+			return domainerrors.ErrQuotaExceeded
+		}
+		r.bytes = req.Bytes
 		return nil
 	}
-	call, cancel := context.WithTimeout(ctx, r.timeout)
-	defer cancel()
-	_, err := r.service.UpdateUsage(call, &quota.UpdateUsageRequest{SubjectId: r.subject, BucketId: r.bucket, Delta: &quota.ResourceDelta{Bytes: -r.bytes, Objects: -r.objects}})
-	return err
 }
 
 // For chunked HTTP reserve new bytes before forwarding them to the gRPC stream.
@@ -51,7 +50,7 @@ type meteredReader struct {
 func (m *meteredReader) Read(p []byte) (int, error) {
 	n, err := m.body.Read(p)
 	if n > 0 {
-		if reserveErr := m.quota.reserve(m.ctx, int64(n), 0); reserveErr != nil {
+		if reserveErr := m.quota.reserve(m.ctx, int64(n)); reserveErr != nil {
 			return 0, reserveErr
 		}
 	}

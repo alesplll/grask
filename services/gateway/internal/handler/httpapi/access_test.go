@@ -43,7 +43,7 @@ func TestReadCannotFollowReplacementAfterCheck(t *testing.T) {
 				checked = true
 				u.Seed("file", []byte("private replacement"))
 			}}
-			h := httpapi.NewGateway(u.ObjectService(t), meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{key.ID: key}, nil, permissions, nil, 100, time.Second)
+			h := httpapi.NewGateway(u.ObjectService(t), meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{key.ID: key}, nil, permissions, nil, 100, time.Second, nil)
 			req := httptest.NewRequest(method, "/fixture/file", nil)
 			require.NoError(t, key.Sign(req, sigv4.EmptyHash, time.Now()))
 			rec := httptest.NewRecorder()

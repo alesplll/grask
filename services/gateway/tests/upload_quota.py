@@ -46,6 +46,12 @@ def run():
         assert s3.get_object(**obj)["Body"].read() == b"data"
         assert s3.list_objects_v2(Bucket=bucket)["KeyCount"] == 1
         s3.delete_object(**obj)
+        assert usage() == (0, 0)
+        s3.delete_object(**obj)
+        assert usage() == (0, 0)
+        s3.put_object(**obj, Body=b"12345678")
+        assert usage() == (8, 1)
+        s3.delete_object(**obj)
         s3.delete_bucket(Bucket=bucket)
         service.DeleteSubject(quota.DeleteSubjectRequest(subject_id=subject), timeout=5)
     print("PASS real quota reservation, digest rollback, independent PUTs and limit denial")

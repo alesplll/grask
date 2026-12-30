@@ -516,6 +516,18 @@ const docTemplate = `{
                         "schema": {
                             "type": "string"
                         }
+                    },
+                    "503": {
+                        "description": "ServiceUnavailable",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "507": {
+                        "description": "QuotaExceeded",
+                        "schema": {
+                            "type": "string"
+                        }
                     }
                 }
             },

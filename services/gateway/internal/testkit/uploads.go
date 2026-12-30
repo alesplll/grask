@@ -18,6 +18,7 @@ type UploadState struct {
 	Begins                                    int
 	FailQuota, FailPublish, FailAbort         bool
 	WrongVersion                              bool
+	LoseQuotaResponse                         bool
 	Checks, Commits, Aborts, Refunds          int
 	Usage, Objects                            int64
 	OperationID, Subject, Bucket              string
@@ -110,10 +111,15 @@ func (s *uploadServer) AbortUpload(_ context.Context, r *pb.AbortUploadRequest) 
 	if a.published != nil {
 		return a.published, nil
 	}
+	if a.Objects != 0 {
+		a.Refunds++
+		a.Usage = 0
+		a.Objects = 0
+	}
 	return &pb.UploadResult{Aborted: true}, nil
 }
 
-func (s *quotaServer) CheckQuota(_ context.Context, r *quota.CheckQuotaRequest) (*quota.CheckQuotaResponse, error) {
+func (s *quotaServer) ReserveUpload(_ context.Context, r *quota.ReserveUploadRequest) (*quota.CheckQuotaResponse, error) {
 	s.u.Lock()
 	defer s.u.Unlock()
 	a := &s.u.Upload
@@ -124,20 +130,22 @@ func (s *quotaServer) CheckQuota(_ context.Context, r *quota.CheckQuotaRequest) 
 	if a.DenyAfter > 0 && a.Checks >= a.DenyAfter {
 		return &quota.CheckQuotaResponse{}, nil
 	}
-	a.Subject, a.Bucket = r.SubjectId, r.BucketId
-	a.Usage += r.Delta.Bytes
-	a.Objects += r.Delta.Objects
+	if r.OwnerId != s.u.OwnerID || r.VersionId != a.reserved.GetVersionId() || r.OperationId != a.OperationID {
+		return nil, status.Error(codes.InvalidArgument, "unknown reservation")
+	}
+	a.Subject, a.Bucket = "user:"+r.OwnerId, "bucket:"+r.BucketId
+	a.Usage = max(a.Usage, r.Bytes)
+	a.Objects = 1
+	if a.LoseQuotaResponse && a.Checks == 1 {
+		return nil, status.Error(codes.DeadlineExceeded, "reservation acknowledged too late")
+	}
 	return &quota.CheckQuotaResponse{Allowed: true}, nil
 }
-func (s *quotaServer) UpdateUsage(_ context.Context, r *quota.UpdateUsageRequest) (*quota.UpdateUsageResponse, error) {
-	s.u.Lock()
-	defer s.u.Unlock()
-	a := &s.u.Upload
-	if r.SubjectId != a.Subject || r.BucketId != a.Bucket {
-		return nil, status.Error(codes.InvalidArgument, "wrong scope")
+
+func (s *quotaServer) CreateBucket(ctx context.Context, r *quota.CreateBucketRequest) (*quota.CreateBucketResponse, error) {
+	v, err := (&metadataServer{u: s.u}).CreateBucket(ctx, &pb.CreateBucketRequest{Name: r.Name, OwnerId: r.OwnerId})
+	if err != nil {
+		return nil, err
 	}
-	a.Refunds++
-	a.Usage += r.Delta.Bytes
-	a.Objects += r.Delta.Objects
-	return &quota.UpdateUsageResponse{}, nil
+	return &quota.CreateBucketResponse{BucketId: v.BucketId}, nil
 }

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/alesplll/grask/services/gateway/internal/client"
-	domainerrors "github.com/alesplll/grask/services/gateway/internal/errors/domain_errors"
+
 	"github.com/alesplll/grask/services/gateway/internal/model"
 	"github.com/alesplll/grask/services/gateway/internal/service"
 	"github.com/alesplll/grask/shared/pkg/go-kit/logger"
@@ -58,9 +58,9 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 		return model.PutResult{}, status.Error(codes.FailedPrecondition, "operation already finished")
 	}
 
-	r := reservation{service: u.quotas, timeout: u.timeout, subject: "user:" + s.OwnerID, bucket: "bucket:" + s.BucketID}
+	r := reservation{service: u.quotas, timeout: u.timeout, owner: s.OwnerID, bucket: s.BucketID, operation: s.OperationID, version: versionID}
 	// Each retained blob version consumes one object, even on overwrite.
-	err = r.reserve(ctx, max(declared, 0), 1)
+	err = r.reserve(ctx, max(declared, 0))
 	if err == nil && size == nil {
 		body = &meteredReader{ctx: ctx, body: body, quota: &r}
 	}
@@ -93,15 +93,10 @@ func (u *uploader) Put(ctx context.Context, bucket, key string, body io.Reader, 
 	}
 	if abortErr != nil || !outcome.GetAborted() || outcome.GetCommitted() {
 		logger.Error(cleanup, "PUT outcome needs reconciliation", zap.String("operation_id", s.OperationID), zap.Error(abortErr))
-		// No commit was attempted on a failed transfer. Its known reservations
-		// can be released even if the catalog is temporarily unavailable.
+		// Keep the reservation until Metadata confirms abort or expires the intent.
 		if commitAttempted {
 			return model.PutResult{}, status.Error(codes.Unavailable, "unknown publication outcome")
 		}
-	}
-	if releaseErr := r.release(cleanup); releaseErr != nil {
-		logger.Error(cleanup, "PUT compensation needs reconciliation", zap.String("operation_id", s.OperationID), zap.Error(releaseErr))
-		return model.PutResult{}, domainerrors.ErrQuotaUnavailable
 	}
 	return model.PutResult{}, err
 }
