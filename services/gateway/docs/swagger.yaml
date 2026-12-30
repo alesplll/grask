@@ -165,6 +165,14 @@ paths:
           description: BucketAlreadyExists or BucketAlreadyOwnedByYou
           schema:
             type: string
+        "503":
+          description: ServiceUnavailable
+          schema:
+            type: string
+        "507":
+          description: QuotaExceeded
+          schema:
+            type: string
       summary: Create a bucket owned by the SigV4 user
       tags:
       - buckets

@@ -30,6 +30,7 @@ func TestSignedUploadTransaction(t *testing.T) {
 		bytes, objects                   int64
 	}{
 		{name: "success", begins: 1, status: 200, checks: 1, commits: 1, stores: 1, bytes: 4, objects: 1, md5: "jXd/OF09/siBXSD3SWAm3A=="},
+		{name: "lost quota reply", setup: testkit.UploadState{LoseQuotaResponse: true}, status: 200, begins: 1, checks: 2, commits: 1, stores: 1, bytes: 4, objects: 1},
 		{name: "begin timeout", setup: testkit.UploadState{BeginTimeout: true}, status: 200, begins: 2, checks: 1, commits: 1, stores: 1, bytes: 4, objects: 1},
 		{name: "timeout after commit", setup: testkit.UploadState{CommitTimeout: true}, begins: 1, status: 200, checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
 		{name: "timeout during abort", setup: testkit.UploadState{AbortTimeout: true}, storeFails: true, begins: 1, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1, aborts: 2},
@@ -39,7 +40,7 @@ func TestSignedUploadTransaction(t *testing.T) {
 		{name: "unknown result retains reservation", setup: testkit.UploadState{LoseResponses: 2, FailAbort: true}, begins: 1, aborts: 2, status: 503, problem: "ServiceUnavailable", checks: 1, commits: 2, stores: 1, bytes: 4, objects: 1},
 		{name: "catalog rejected", setup: testkit.UploadState{FailPublish: true}, begins: 1, aborts: 1, status: 502, problem: "InternalError", checks: 1, commits: 1, stores: 1, refunds: 1},
 		{name: "storage failed", storeFails: true, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 1, refunds: 1},
-		{name: "unavailable quota", setup: testkit.UploadState{FailQuota: true}, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 1},
+		{name: "unavailable quota", setup: testkit.UploadState{FailQuota: true}, begins: 1, aborts: 1, status: 503, problem: "ServiceUnavailable", checks: 2},
 		{name: "denied", setup: testkit.UploadState{DenyAfter: 1}, begins: 1, aborts: 1, status: 507, problem: "QuotaExceeded", checks: 1},
 		{name: "chunked", chunked: true, begins: 1, status: 200, checks: 2, commits: 1, stores: 1, bytes: 4, objects: 1},
 		{name: "chunk denied", chunked: true, setup: testkit.UploadState{DenyAfter: 2}, begins: 1, aborts: 1, status: 507, problem: "QuotaExceeded", checks: 2, refunds: 1},

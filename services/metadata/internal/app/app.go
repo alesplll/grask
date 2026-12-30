@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/alesplll/grask/services/metadata/internal/config"
+	metadatahandler "github.com/alesplll/grask/services/metadata/internal/handler/metadata"
+	objectrepo "github.com/alesplll/grask/services/metadata/internal/repository/object"
 	"github.com/alesplll/grask/shared/pkg/go-kit/closer"
 	"github.com/alesplll/grask/shared/pkg/go-kit/logger"
 	"github.com/alesplll/grask/shared/pkg/go-kit/metric"
@@ -16,6 +18,7 @@ import (
 	validationInterceptor "github.com/alesplll/grask/shared/pkg/go-kit/middleware/validation"
 	"github.com/alesplll/grask/shared/pkg/go-kit/tracing"
 	metadatav1 "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
+	quota "github.com/alesplll/grask/shared/pkg/go/quota/v1"
 	grpcMiddleware "github.com/grpc-ecosystem/go-grpc-middleware"
 	"go.uber.org/zap"
 	"google.golang.org/grpc"
@@ -128,6 +131,13 @@ func (a *App) initGRPCServer(ctx context.Context) error {
 
 	metadatav1.RegisterMetadataServiceServer(a.grpcServer, a.serviceProvider.MetadataHandler(ctx))
 	metadatav1.RegisterUploadServiceServer(a.grpcServer, a.serviceProvider.UploadHandler(ctx))
+	sp := a.serviceProvider
+	database := sp.PGClient(ctx).DB()
+	journal := objectrepo.UploadJournal{DB: database}
+	if err := journal.Recover(ctx); err != nil {
+		return err
+	}
+	quota.RegisterQuotaLedgerServer(a.grpcServer, metadatahandler.NewLedger(database, sp.TxManager(ctx), sp.BucketRepository(ctx)))
 	a.serviceProvider.startDeleteRelay(ctx)
 
 	return nil

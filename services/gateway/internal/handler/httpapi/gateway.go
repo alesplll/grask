@@ -15,12 +15,14 @@ import (
 	authv1 "github.com/alesplll/grask/shared/pkg/go/auth/v1"
 	authz "github.com/alesplll/grask/shared/pkg/go/authz/v1"
 	metadatav1 "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
+	quota "github.com/alesplll/grask/shared/pkg/go/quota/v1"
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
 
 type Gateway struct {
+	quotas         quota.QuotaServiceClient
 	catalog        metadatav1.MetadataServiceClient
 	cursorKey      []byte
 	auth           authv1.AuthV1Client
@@ -34,9 +36,9 @@ type Gateway struct {
 	catalogTimeout time.Duration
 }
 
-func NewGateway(objects service.ObjectService, catalog metadatav1.MetadataServiceClient, keys sigv4.Keys, auth authv1.AuthV1Client, permissions authz.PermissionServiceClient, ready func(context.Context) bool, limit int64, timeout time.Duration) http.Handler {
+func NewGateway(objects service.ObjectService, catalog metadatav1.MetadataServiceClient, keys sigv4.Keys, auth authv1.AuthV1Client, permissions authz.PermissionServiceClient, ready func(context.Context) bool, limit int64, timeout time.Duration, quotas quota.QuotaServiceClient) http.Handler {
 	return &Gateway{
-		catalog: catalog, catalogTimeout: timeout, cursorKey: []byte(rand.Text()),
+		quotas: quotas, catalog: catalog, catalogTimeout: timeout, cursorKey: []byte(rand.Text()),
 		auth: auth, sessions: sigv4.NewSessions(), keys: keys, permissions: permissions,
 		objects: objects, routes: newHandler(objects, limit), ready: ready, limit: limit,
 	}

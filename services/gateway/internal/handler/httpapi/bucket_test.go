@@ -16,6 +16,7 @@ import (
 	"github.com/alesplll/grask/services/gateway/internal/testkit"
 	"github.com/alesplll/grask/shared/pkg/go-kit/logger"
 	meta "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
+	quota "github.com/alesplll/grask/shared/pkg/go/quota/v1"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -26,7 +27,7 @@ func TestBucketLifecycle(t *testing.T) {
 	u := testkit.New()
 	owner := sigv4.Key{ID: "owner", Secret: strings.Repeat("x", 32), User: uuid.NewString()}
 	admin := sigv4.Key{ID: "admin", Secret: strings.Repeat("y", 32), User: uuid.NewString(), Admin: true}
-	h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{owner.ID: owner, admin.ID: admin}, nil, nil, nil, 1, time.Second)
+	h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{owner.ID: owner, admin.ID: admin}, nil, nil, nil, 1, time.Second, quota.NewQuotaServiceClient(u.Dial(t)))
 	request := func(method, path string, key sigv4.Key) *httptest.ResponseRecorder {
 		t.Helper()
 		r := httptest.NewRequest(method, path, nil)
@@ -108,7 +109,7 @@ func TestBucketRequestBoundaries(t *testing.T) {
 		t.Errorf("unexpected RPC %s", op)
 		return status.Error(codes.Internal, "unexpected call")
 	}
-	h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{owner.ID: owner, unbound.ID: unbound}, nil, nil, nil, 1, time.Second)
+	h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{owner.ID: owner, unbound.ID: unbound}, nil, nil, nil, 1, time.Second, quota.NewQuotaServiceClient(u.Dial(t)))
 	for _, tc := range []struct {
 		name, method, path, body, header string
 		anonymous, unbound               bool
@@ -158,19 +159,23 @@ func TestBucketRequestBoundaries(t *testing.T) {
 
 func TestBucketMetadataThrottle(t *testing.T) {
 	logger.SetNopLogger()
-	for _, tc := range []struct{ method, path, op string }{
-		{http.MethodPut, "/new-bucket", testkit.OpCreateBucket},
-		{http.MethodHead, "/" + testkit.Bucket, testkit.OpHeadBucket},
-		{http.MethodDelete, "/" + testkit.Bucket, testkit.OpDeleteOwnedBucket},
-		{http.MethodGet, "/", testkit.OpListBuckets},
-		{http.MethodGet, "/" + testkit.Bucket + "?list-type=2", testkit.OpHeadBucket},
+	for _, tc := range []struct {
+		method, path, op string
+		code             codes.Code
+	}{
+		{http.MethodPut, "/new-bucket", testkit.OpCreateBucket, codes.ResourceExhausted},
+		{http.MethodPut, "/timeout-bucket", testkit.OpCreateBucket, codes.DeadlineExceeded},
+		{http.MethodHead, "/" + testkit.Bucket, testkit.OpHeadBucket, codes.ResourceExhausted},
+		{http.MethodDelete, "/" + testkit.Bucket, testkit.OpDeleteOwnedBucket, codes.ResourceExhausted},
+		{http.MethodGet, "/", testkit.OpListBuckets, codes.ResourceExhausted},
+		{http.MethodGet, "/" + testkit.Bucket + "?list-type=2", testkit.OpHeadBucket, codes.ResourceExhausted},
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			u := testkit.New()
 			key := sigv4.Key{ID: "owner", Secret: strings.Repeat("x", 32), User: uuid.NewString()}
 			u.OwnerID = key.User
-			u.FailMetadata(status.Error(codes.ResourceExhausted, "too many requests"), tc.op)
-			h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{key.ID: key}, nil, nil, nil, 1, time.Second)
+			u.FailMetadata(status.Error(tc.code, "dependency failure"), tc.op)
+			h := httpapi.NewGateway(nil, meta.NewMetadataServiceClient(u.Dial(t)), sigv4.Keys{key.ID: key}, nil, nil, nil, 1, time.Second, quota.NewQuotaServiceClient(u.Dial(t)))
 			req := httptest.NewRequest(tc.method, tc.path, nil)
 			require.NoError(t, key.Sign(req, sigv4.EmptyHash, time.Now()))
 			rec := httptest.NewRecorder()

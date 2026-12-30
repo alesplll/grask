@@ -36,6 +36,7 @@ func (s *ObjectRepositorySuite) TestUploadCommitResponseCanBeRecovered() {
 	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
+	s.reserveUpload(commit)
 	s.False(pending.GetCommitted())
 	s.False(pending.GetAborted())
 	s.Equal(int64(1), s.MustCountWhere("versions", "state='pending'"))
@@ -74,6 +75,7 @@ func (s *ObjectRepositorySuite) TestUploadAbortSchedulesOneCleanup() {
 	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
+	s.reserveUpload(commit)
 
 	different := proto.Clone(begin).(*pb.BeginUploadRequest)
 	different.Object.Key = "other"
@@ -109,6 +111,7 @@ func (s *ObjectRepositorySuite) TestUploadGenerationChangeLeavesAbortableOperati
 	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
+	s.reserveUpload(commit)
 
 	s.mustRecreateObject(s.objectID("replacement"), s.bucketID(), "key", nil, "active")
 	_, err = upload.CommitUpload(ctx, commit)
@@ -129,6 +132,7 @@ func (s *ObjectRepositorySuite) TestUploadCommitAndAbortSerialize() {
 	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
+	s.reserveUpload(commit)
 
 	type outcome struct {
 		result *pb.UploadResult
@@ -165,6 +169,7 @@ func (s *ObjectRepositorySuite) TestUploadExpirationFencesDelayedCommit() {
 	pending, err := upload.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId, abort.VersionId = pending.Version.VersionId, pending.Version.VersionId
+	s.reserveUpload(commit)
 	journal := objectrepo.UploadJournal{DB: s.client.DB()}
 	s.Require().NoError(journal.ExpirePending(ctx))
 	s.Zero(s.MustCount("object_delete_outbox"))
@@ -185,6 +190,7 @@ func (s *ObjectRepositorySuite) TestUploadOverwriteAbortPreservesCurrentAndFence
 	first, err := server.BeginUpload(ctx, begin)
 	s.Require().NoError(err)
 	commit.VersionId = first.Version.VersionId
+	s.reserveUpload(commit)
 	published, err := server.CommitUpload(ctx, commit)
 	s.Require().NoError(err)
 	s.True(proto.Equal(first.Version, published.Version))

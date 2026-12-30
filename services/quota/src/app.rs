@@ -112,7 +112,11 @@ pub async fn run() -> anyhow::Result<()> {
     }
 
     // 6. gRPC server
-    let handler = GrpcHandler::new(Arc::clone(&service));
+    let channel = tonic::transport::Endpoint::from_shared(format!("http://{}", cfg.metadata_addr))?
+        .connect_timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(4))
+        .connect_lazy();
+    let handler = GrpcHandler::new(Arc::clone(&service), channel);
     let svc = QuotaServiceServer::new(handler);
 
     let (mut health_reporter, health_svc) = health_reporter();

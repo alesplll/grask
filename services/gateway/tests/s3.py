@@ -59,7 +59,7 @@ ERROR_STATUS = {
     "AccessDenied": 403, "InvalidAccessKeyId": 403, "SignatureDoesNotMatch": 403,
     "NoSuchBucket": 404, "NoSuchKey": 404, "NoSuchVersion": 404, "MethodNotAllowed": 405,
     "OperationAborted": 409, "BucketNotEmpty": 409, "BucketAlreadyExists": 409, "BucketAlreadyOwnedByYou": 409,
-    "PreconditionFailed": 412, "InvalidRange": 416, "NotImplemented": 501, "QuotaExceeded": 507,
+    "PreconditionFailed": 412, "InvalidRange": 416, "NotImplemented": 501, "QuotaExceeded": 507, "ServiceUnavailable": 503,
 }
 
 

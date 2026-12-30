@@ -153,6 +153,14 @@ impl<R: QuotaRepository> QuotaService<R> {
             .await
     }
 
+    // Managed limits must be readable from durable storage on every growth request.
+    pub async fn persisted_limit(
+        &self,
+        subject_id: &str,
+    ) -> Result<Option<QuotaEntry>, QuotaError> {
+        self.repo.get_limit(subject_id).await
+    }
+
     // ── GetQuota ──────────────────────────────────────────────────────────────
 
     pub async fn get_quota(&self, subject_id: &str) -> Result<Option<QuotaEntry>, QuotaError> {

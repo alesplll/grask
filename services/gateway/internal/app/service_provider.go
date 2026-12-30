@@ -137,7 +137,7 @@ func (s *serviceProvider) ObjectHandler() (http.Handler, error) {
 			return nil, fmt.Errorf("create Auth client: %w", err)
 		}
 		s.authConn = authConn
-		s.objectHandler = httpapi.NewGateway(objects, metadata, s.config.Keys, authv1.NewAuthV1Client(authConn), permissions, ready, s.config.MaxObjectBytes, s.config.Metadata.Timeout())
+		s.objectHandler = httpapi.NewGateway(objects, metadata, s.config.Keys, authv1.NewAuthV1Client(authConn), permissions, ready, s.config.MaxObjectBytes, s.config.Metadata.Timeout(), quota.NewQuotaServiceClient(s.quotaConn))
 	}
 	return s.objectHandler, nil
 }

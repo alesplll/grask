@@ -10,6 +10,7 @@ import (
 
 	"github.com/alesplll/grask/services/gateway/internal/sigv4"
 	meta "github.com/alesplll/grask/shared/pkg/go/metadata/v1"
+	quota "github.com/alesplll/grask/shared/pkg/go/quota/v1"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -117,11 +118,22 @@ func (g *Gateway) bucketRequest(w http.ResponseWriter, r *http.Request, user, bu
 // @Failure 400 {string} string "InvalidBucketName or InvalidRequest"
 // @Failure 403 {string} string "AccessDenied"
 // @Failure 409 {string} string "BucketAlreadyExists or BucketAlreadyOwnedByYou"
+// @Failure 503 {string} string "ServiceUnavailable"
+// @Failure 507 {string} string "QuotaExceeded"
 // @Router /{bucket} [put]
 func (g *Gateway) createBucket(w http.ResponseWriter, r *http.Request, user, name string) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
-	out, err := g.catalog.CreateBucket(ctx, &meta.CreateBucketRequest{Name: name, OwnerId: user})
+	out, err := g.quotas.CreateBucket(ctx, &quota.CreateBucketRequest{Name: name, OwnerId: user})
+	// Match PUT when the quota service cannot confirm admission in time.
+	if status.Code(err) == codes.DeadlineExceeded {
+		fail(w, r, http.StatusServiceUnavailable, "ServiceUnavailable")
+		return
+	}
+	if err == nil && out.GetDenied() {
+		fail(w, r, 507, "QuotaExceeded")
+		return
+	}
 	if status.Code(err) == codes.AlreadyExists {
 		problem := "BucketAlreadyExists"
 		current, err := g.catalog.HeadBucket(ctx, &meta.HeadBucketRequest{BucketName: name})

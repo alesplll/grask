@@ -73,7 +73,10 @@ async fn spawn_server() -> QuotaServiceClient<Channel> {
     let repo = Arc::new(NoopRepo);
     let metrics = Arc::new(QuotaMetrics::new());
     let service = Arc::new(QuotaService::new(cache, repo, metrics));
-    let handler = GrpcHandler::new(service);
+    let handler = GrpcHandler::new(
+        service,
+        Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+    );
     let svc = QuotaServiceServer::new(handler);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -337,4 +340,43 @@ async fn health_check_returns_serving() {
         resp.status,
         proto::health_check_response::ServingStatus::Serving as i32
     );
+}
+
+#[tokio::test]
+async fn catalog_counters_cannot_be_mutated_by_anonymous_deltas() {
+    let mut client = spawn_server().await;
+    let subject = format!("user:{}", uuid::Uuid::new_v4());
+    let check = client
+        .check_quota(CheckQuotaRequest {
+            subject_id: subject.clone(),
+            bucket_id: String::new(),
+            delta: delta(1, 1, 0),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(check.code(), tonic::Code::FailedPrecondition);
+    let release = client
+        .update_usage(UpdateUsageRequest {
+            subject_id: subject.clone(),
+            bucket_id: String::new(),
+            delta: delta(-1, -1, 0),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(release.code(), tonic::Code::FailedPrecondition);
+    // The test server has no Metadata dependency running. Returning a cached
+    // zero or admitting a new bucket would silently bypass recovery.
+    assert!(client
+        .get_usage(GetUsageRequest {
+            subject_id: subject.clone()
+        })
+        .await
+        .is_err());
+    assert!(client
+        .create_bucket(proto::CreateBucketRequest {
+            owner_id: subject[5..].to_string(),
+            name: "blocked".into()
+        })
+        .await
+        .is_err());
 }

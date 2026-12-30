@@ -9,6 +9,7 @@ volumes:
   neo4j-logs:
   neo4j-plugins:
   storage-data:
+  quota-limits:
   storage-receipts:
   authz-receipts:
   jaeger-data:
@@ -381,6 +382,18 @@ services:
       retries: 10
       start_period: 5s
 
+  quota-redis:
+    profiles: [services]
+    image: redis:7.4-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--appendfsync", "always"]
+    volumes: [quota-limits:/data]
+    networks: [opens3-network]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 1s
+      retries: 15
+
   quota:
     profiles: [services]
     build:
@@ -391,14 +404,15 @@ services:
     env_file:
       - services/quota/.env
     environment:
-      - REDIS_HOST=redis
+      - REDIS_HOST=quota-redis
+      - METADATA_GRPC_ADDR=metadata:50052
       - ENABLE_OTLP=true
       - OTLP_ENDPOINT=http://otel-collector:4317
     networks:
       - opens3-network
     restart: unless-stopped
     depends_on:
-      redis:
+      quota-redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "50055"]

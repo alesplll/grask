@@ -25,7 +25,7 @@ const (
 // Используется Gateway для маппинга на HTTP статус коды:
 //
 //	USER_STORAGE_EXCEEDED / BUCKET_STORAGE_EXCEEDED → 507 Insufficient Storage
-//	USER_BUCKET_LIMIT_REACHED / USER_OBJECT_LIMIT_REACHED → 400 Bad Request (TooManyBuckets)
+//	Gateway maps exhausted quotas to 507 QuotaExceeded.
 type DenyCode int32
 
 const (
@@ -256,7 +256,7 @@ type CheckQuotaRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Идентификатор субъекта (пользователя). Формат: "user:{uuid}".
 	SubjectId string `protobuf:"bytes,1,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
-	// Идентификатор бакета. Формат: "bucket:{name}".
+	// Идентификатор бакета. Формат: "bucket:{uuid}".
 	// Если непустой — проверяется также квота бакета.
 	// При PutObject: обязателен; при CreateBucket: пустой (бакет ещё не существует).
 	BucketId string `protobuf:"bytes,2,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
@@ -387,7 +387,7 @@ type UpdateUsageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Идентификатор субъекта. Формат: "user:{uuid}".
 	SubjectId string `protobuf:"bytes,1,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
-	// Идентификатор бакета. Формат: "bucket:{name}".
+	// Идентификатор бакета. Формат: "bucket:{uuid}".
 	// Если непустой — обновляется также потребление бакета.
 	BucketId string `protobuf:"bytes,2,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
 	// Изменение ресурсов. Отрицательные значения — освобождение (удаление).
@@ -486,7 +486,7 @@ func (*UpdateUsageResponse) Descriptor() ([]byte, []int) {
 
 type GetUsageRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{name}".
+	// Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{uuid}".
 	SubjectId     string `protobuf:"bytes,1,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -575,7 +575,7 @@ func (x *GetUsageResponse) GetUsage() *ResourceUsage {
 
 type SetQuotaRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{name}".
+	// Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{uuid}".
 	SubjectId string `protobuf:"bytes,1,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
 	// Лимиты в байтах. -1 = без ограничений.
 	// По умолчанию (при первом создании пользователя):
@@ -798,7 +798,7 @@ func (x *GetQuotaResponse) GetBucketsLimit() int64 {
 
 type DeleteSubjectRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{name}".
+	// Идентификатор субъекта. Формат: "user:{uuid}" или "bucket:{uuid}".
 	SubjectId     string `protobuf:"bytes,1,opt,name=subject_id,json=subjectId,proto3" json:"subject_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -973,6 +973,299 @@ func (x *HealthCheckResponse) GetStatus() HealthCheckResponse_ServingStatus {
 	return HealthCheckResponse_UNKNOWN
 }
 
+type ReserveUploadRequest struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	OwnerId     string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	BucketId    string                 `protobuf:"bytes,2,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	OperationId string                 `protobuf:"bytes,3,opt,name=operation_id,json=operationId,proto3" json:"operation_id,omitempty"`
+	VersionId   string                 `protobuf:"bytes,4,opt,name=version_id,json=versionId,proto3" json:"version_id,omitempty"`
+	// Absolute high-water mark, never a delta. One object per operation.
+	Bytes         int64 `protobuf:"varint,5,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReserveUploadRequest) Reset() {
+	*x = ReserveUploadRequest{}
+	mi := &file_quota_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReserveUploadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReserveUploadRequest) ProtoMessage() {}
+
+func (x *ReserveUploadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_quota_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReserveUploadRequest.ProtoReflect.Descriptor instead.
+func (*ReserveUploadRequest) Descriptor() ([]byte, []int) {
+	return file_quota_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ReserveUploadRequest) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
+func (x *ReserveUploadRequest) GetBucketId() string {
+	if x != nil {
+		return x.BucketId
+	}
+	return ""
+}
+
+func (x *ReserveUploadRequest) GetOperationId() string {
+	if x != nil {
+		return x.OperationId
+	}
+	return ""
+}
+
+func (x *ReserveUploadRequest) GetVersionId() string {
+	if x != nil {
+		return x.VersionId
+	}
+	return ""
+}
+
+func (x *ReserveUploadRequest) GetBytes() int64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+type ReserveRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Upload        *ReserveUploadRequest  `protobuf:"bytes,1,opt,name=upload,proto3" json:"upload,omitempty"`
+	OwnerLimits   *GetQuotaResponse      `protobuf:"bytes,2,opt,name=owner_limits,json=ownerLimits,proto3" json:"owner_limits,omitempty"`
+	BucketLimits  *GetQuotaResponse      `protobuf:"bytes,3,opt,name=bucket_limits,json=bucketLimits,proto3" json:"bucket_limits,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReserveRequest) Reset() {
+	*x = ReserveRequest{}
+	mi := &file_quota_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReserveRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReserveRequest) ProtoMessage() {}
+
+func (x *ReserveRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_quota_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReserveRequest.ProtoReflect.Descriptor instead.
+func (*ReserveRequest) Descriptor() ([]byte, []int) {
+	return file_quota_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ReserveRequest) GetUpload() *ReserveUploadRequest {
+	if x != nil {
+		return x.Upload
+	}
+	return nil
+}
+
+func (x *ReserveRequest) GetOwnerLimits() *GetQuotaResponse {
+	if x != nil {
+		return x.OwnerLimits
+	}
+	return nil
+}
+
+func (x *ReserveRequest) GetBucketLimits() *GetQuotaResponse {
+	if x != nil {
+		return x.BucketLimits
+	}
+	return nil
+}
+
+type CreateBucketRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	OwnerId       string                 `protobuf:"bytes,1,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBucketRequest) Reset() {
+	*x = CreateBucketRequest{}
+	mi := &file_quota_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBucketRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBucketRequest) ProtoMessage() {}
+
+func (x *CreateBucketRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_quota_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBucketRequest.ProtoReflect.Descriptor instead.
+func (*CreateBucketRequest) Descriptor() ([]byte, []int) {
+	return file_quota_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *CreateBucketRequest) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
+func (x *CreateBucketRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type CreateLimitedBucketRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Bucket        *CreateBucketRequest   `protobuf:"bytes,1,opt,name=bucket,proto3" json:"bucket,omitempty"`
+	BucketsLimit  int64                  `protobuf:"varint,2,opt,name=buckets_limit,json=bucketsLimit,proto3" json:"buckets_limit,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateLimitedBucketRequest) Reset() {
+	*x = CreateLimitedBucketRequest{}
+	mi := &file_quota_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateLimitedBucketRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateLimitedBucketRequest) ProtoMessage() {}
+
+func (x *CreateLimitedBucketRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_quota_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateLimitedBucketRequest.ProtoReflect.Descriptor instead.
+func (*CreateLimitedBucketRequest) Descriptor() ([]byte, []int) {
+	return file_quota_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *CreateLimitedBucketRequest) GetBucket() *CreateBucketRequest {
+	if x != nil {
+		return x.Bucket
+	}
+	return nil
+}
+
+func (x *CreateLimitedBucketRequest) GetBucketsLimit() int64 {
+	if x != nil {
+		return x.BucketsLimit
+	}
+	return 0
+}
+
+type CreateBucketResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	BucketId      string                 `protobuf:"bytes,1,opt,name=bucket_id,json=bucketId,proto3" json:"bucket_id,omitempty"`
+	Denied        bool                   `protobuf:"varint,2,opt,name=denied,proto3" json:"denied,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateBucketResponse) Reset() {
+	*x = CreateBucketResponse{}
+	mi := &file_quota_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateBucketResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateBucketResponse) ProtoMessage() {}
+
+func (x *CreateBucketResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_quota_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateBucketResponse.ProtoReflect.Descriptor instead.
+func (*CreateBucketResponse) Descriptor() ([]byte, []int) {
+	return file_quota_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CreateBucketResponse) GetBucketId() string {
+	if x != nil {
+		return x.BucketId
+	}
+	return ""
+}
+
+func (x *CreateBucketResponse) GetDenied() bool {
+	if x != nil {
+		return x.Denied
+	}
+	return false
+}
+
 var File_quota_proto protoreflect.FileDescriptor
 
 const file_quota_proto_rawDesc = "" +
@@ -1035,14 +1328,36 @@ const file_quota_proto_rawDesc = "" +
 	"\rServingStatus\x12\v\n" +
 	"\aUNKNOWN\x10\x00\x12\v\n" +
 	"\aSERVING\x10\x01\x12\x0f\n" +
-	"\vNOT_SERVING\x10\x02*\xc3\x01\n" +
+	"\vNOT_SERVING\x10\x02\"\xa6\x01\n" +
+	"\x14ReserveUploadRequest\x12\x19\n" +
+	"\bowner_id\x18\x01 \x01(\tR\aownerId\x12\x1b\n" +
+	"\tbucket_id\x18\x02 \x01(\tR\bbucketId\x12!\n" +
+	"\foperation_id\x18\x03 \x01(\tR\voperationId\x12\x1d\n" +
+	"\n" +
+	"version_id\x18\x04 \x01(\tR\tversionId\x12\x14\n" +
+	"\x05bytes\x18\x05 \x01(\x03R\x05bytes\"\xdd\x01\n" +
+	"\x0eReserveRequest\x12=\n" +
+	"\x06upload\x18\x01 \x01(\v2%.opens3.quota.v1.ReserveUploadRequestR\x06upload\x12D\n" +
+	"\fowner_limits\x18\x02 \x01(\v2!.opens3.quota.v1.GetQuotaResponseR\vownerLimits\x12F\n" +
+	"\rbucket_limits\x18\x03 \x01(\v2!.opens3.quota.v1.GetQuotaResponseR\fbucketLimits\"D\n" +
+	"\x13CreateBucketRequest\x12\x19\n" +
+	"\bowner_id\x18\x01 \x01(\tR\aownerId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\"\x7f\n" +
+	"\x1aCreateLimitedBucketRequest\x12<\n" +
+	"\x06bucket\x18\x01 \x01(\v2$.opens3.quota.v1.CreateBucketRequestR\x06bucket\x12#\n" +
+	"\rbuckets_limit\x18\x02 \x01(\x03R\fbucketsLimit\"K\n" +
+	"\x14CreateBucketResponse\x12\x1b\n" +
+	"\tbucket_id\x18\x01 \x01(\tR\bbucketId\x12\x16\n" +
+	"\x06denied\x18\x02 \x01(\bR\x06denied*\xc3\x01\n" +
 	"\bDenyCode\x12\x19\n" +
 	"\x15DENY_CODE_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fDENY_CODE_USER_STORAGE_EXCEEDED\x10\x01\x12%\n" +
 	"!DENY_CODE_BUCKET_STORAGE_EXCEEDED\x10\x02\x12'\n" +
 	"#DENY_CODE_USER_BUCKET_LIMIT_REACHED\x10\x03\x12'\n" +
-	"#DENY_CODE_USER_OBJECT_LIMIT_REACHED\x10\x042\xec\x04\n" +
-	"\fQuotaService\x12U\n" +
+	"#DENY_CODE_USER_OBJECT_LIMIT_REACHED\x10\x042\xa6\x06\n" +
+	"\fQuotaService\x12[\n" +
+	"\rReserveUpload\x12%.opens3.quota.v1.ReserveUploadRequest\x1a#.opens3.quota.v1.CheckQuotaResponse\x12[\n" +
+	"\fCreateBucket\x12$.opens3.quota.v1.CreateBucketRequest\x1a%.opens3.quota.v1.CreateBucketResponse\x12U\n" +
 	"\n" +
 	"CheckQuota\x12\".opens3.quota.v1.CheckQuotaRequest\x1a#.opens3.quota.v1.CheckQuotaResponse\x12X\n" +
 	"\vUpdateUsage\x12#.opens3.quota.v1.UpdateUsageRequest\x1a$.opens3.quota.v1.UpdateUsageResponse\x12O\n" +
@@ -1050,7 +1365,11 @@ const file_quota_proto_rawDesc = "" +
 	"\bSetQuota\x12 .opens3.quota.v1.SetQuotaRequest\x1a!.opens3.quota.v1.SetQuotaResponse\x12O\n" +
 	"\bGetQuota\x12 .opens3.quota.v1.GetQuotaRequest\x1a!.opens3.quota.v1.GetQuotaResponse\x12^\n" +
 	"\rDeleteSubject\x12%.opens3.quota.v1.DeleteSubjectRequest\x1a&.opens3.quota.v1.DeleteSubjectResponse\x12X\n" +
-	"\vHealthCheck\x12#.opens3.quota.v1.HealthCheckRequest\x1a$.opens3.quota.v1.HealthCheckResponseB:Z8github.com/alesplll/grask/shared/pkg/go/quota/v1;quotav1b\x06proto3"
+	"\vHealthCheck\x12#.opens3.quota.v1.HealthCheckRequest\x1a$.opens3.quota.v1.HealthCheckResponse2\x9b\x02\n" +
+	"\vQuotaLedger\x12O\n" +
+	"\aReserve\x12\x1f.opens3.quota.v1.ReserveRequest\x1a#.opens3.quota.v1.CheckQuotaResponse\x12P\n" +
+	"\tReadUsage\x12 .opens3.quota.v1.GetUsageRequest\x1a!.opens3.quota.v1.GetUsageResponse\x12i\n" +
+	"\x13CreateLimitedBucket\x12+.opens3.quota.v1.CreateLimitedBucketRequest\x1a%.opens3.quota.v1.CreateBucketResponseB:Z8github.com/alesplll/grask/shared/pkg/go/quota/v1;quotav1b\x06proto3"
 
 var (
 	file_quota_proto_rawDescOnce sync.Once
@@ -1065,7 +1384,7 @@ func file_quota_proto_rawDescGZIP() []byte {
 }
 
 var file_quota_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_quota_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_quota_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_quota_proto_goTypes = []any{
 	(DenyCode)(0),                          // 0: opens3.quota.v1.DenyCode
 	(HealthCheckResponse_ServingStatus)(0), // 1: opens3.quota.v1.HealthCheckResponse.ServingStatus
@@ -1085,6 +1404,11 @@ var file_quota_proto_goTypes = []any{
 	(*DeleteSubjectResponse)(nil),          // 15: opens3.quota.v1.DeleteSubjectResponse
 	(*HealthCheckRequest)(nil),             // 16: opens3.quota.v1.HealthCheckRequest
 	(*HealthCheckResponse)(nil),            // 17: opens3.quota.v1.HealthCheckResponse
+	(*ReserveUploadRequest)(nil),           // 18: opens3.quota.v1.ReserveUploadRequest
+	(*ReserveRequest)(nil),                 // 19: opens3.quota.v1.ReserveRequest
+	(*CreateBucketRequest)(nil),            // 20: opens3.quota.v1.CreateBucketRequest
+	(*CreateLimitedBucketRequest)(nil),     // 21: opens3.quota.v1.CreateLimitedBucketRequest
+	(*CreateBucketResponse)(nil),           // 22: opens3.quota.v1.CreateBucketResponse
 }
 var file_quota_proto_depIdxs = []int32{
 	2,  // 0: opens3.quota.v1.CheckQuotaRequest.delta:type_name -> opens3.quota.v1.ResourceDelta
@@ -1092,25 +1416,39 @@ var file_quota_proto_depIdxs = []int32{
 	2,  // 2: opens3.quota.v1.UpdateUsageRequest.delta:type_name -> opens3.quota.v1.ResourceDelta
 	3,  // 3: opens3.quota.v1.GetUsageResponse.usage:type_name -> opens3.quota.v1.ResourceUsage
 	1,  // 4: opens3.quota.v1.HealthCheckResponse.status:type_name -> opens3.quota.v1.HealthCheckResponse.ServingStatus
-	4,  // 5: opens3.quota.v1.QuotaService.CheckQuota:input_type -> opens3.quota.v1.CheckQuotaRequest
-	6,  // 6: opens3.quota.v1.QuotaService.UpdateUsage:input_type -> opens3.quota.v1.UpdateUsageRequest
-	8,  // 7: opens3.quota.v1.QuotaService.GetUsage:input_type -> opens3.quota.v1.GetUsageRequest
-	10, // 8: opens3.quota.v1.QuotaService.SetQuota:input_type -> opens3.quota.v1.SetQuotaRequest
-	12, // 9: opens3.quota.v1.QuotaService.GetQuota:input_type -> opens3.quota.v1.GetQuotaRequest
-	14, // 10: opens3.quota.v1.QuotaService.DeleteSubject:input_type -> opens3.quota.v1.DeleteSubjectRequest
-	16, // 11: opens3.quota.v1.QuotaService.HealthCheck:input_type -> opens3.quota.v1.HealthCheckRequest
-	5,  // 12: opens3.quota.v1.QuotaService.CheckQuota:output_type -> opens3.quota.v1.CheckQuotaResponse
-	7,  // 13: opens3.quota.v1.QuotaService.UpdateUsage:output_type -> opens3.quota.v1.UpdateUsageResponse
-	9,  // 14: opens3.quota.v1.QuotaService.GetUsage:output_type -> opens3.quota.v1.GetUsageResponse
-	11, // 15: opens3.quota.v1.QuotaService.SetQuota:output_type -> opens3.quota.v1.SetQuotaResponse
-	13, // 16: opens3.quota.v1.QuotaService.GetQuota:output_type -> opens3.quota.v1.GetQuotaResponse
-	15, // 17: opens3.quota.v1.QuotaService.DeleteSubject:output_type -> opens3.quota.v1.DeleteSubjectResponse
-	17, // 18: opens3.quota.v1.QuotaService.HealthCheck:output_type -> opens3.quota.v1.HealthCheckResponse
-	12, // [12:19] is the sub-list for method output_type
-	5,  // [5:12] is the sub-list for method input_type
-	5,  // [5:5] is the sub-list for extension type_name
-	5,  // [5:5] is the sub-list for extension extendee
-	0,  // [0:5] is the sub-list for field type_name
+	18, // 5: opens3.quota.v1.ReserveRequest.upload:type_name -> opens3.quota.v1.ReserveUploadRequest
+	13, // 6: opens3.quota.v1.ReserveRequest.owner_limits:type_name -> opens3.quota.v1.GetQuotaResponse
+	13, // 7: opens3.quota.v1.ReserveRequest.bucket_limits:type_name -> opens3.quota.v1.GetQuotaResponse
+	20, // 8: opens3.quota.v1.CreateLimitedBucketRequest.bucket:type_name -> opens3.quota.v1.CreateBucketRequest
+	18, // 9: opens3.quota.v1.QuotaService.ReserveUpload:input_type -> opens3.quota.v1.ReserveUploadRequest
+	20, // 10: opens3.quota.v1.QuotaService.CreateBucket:input_type -> opens3.quota.v1.CreateBucketRequest
+	4,  // 11: opens3.quota.v1.QuotaService.CheckQuota:input_type -> opens3.quota.v1.CheckQuotaRequest
+	6,  // 12: opens3.quota.v1.QuotaService.UpdateUsage:input_type -> opens3.quota.v1.UpdateUsageRequest
+	8,  // 13: opens3.quota.v1.QuotaService.GetUsage:input_type -> opens3.quota.v1.GetUsageRequest
+	10, // 14: opens3.quota.v1.QuotaService.SetQuota:input_type -> opens3.quota.v1.SetQuotaRequest
+	12, // 15: opens3.quota.v1.QuotaService.GetQuota:input_type -> opens3.quota.v1.GetQuotaRequest
+	14, // 16: opens3.quota.v1.QuotaService.DeleteSubject:input_type -> opens3.quota.v1.DeleteSubjectRequest
+	16, // 17: opens3.quota.v1.QuotaService.HealthCheck:input_type -> opens3.quota.v1.HealthCheckRequest
+	19, // 18: opens3.quota.v1.QuotaLedger.Reserve:input_type -> opens3.quota.v1.ReserveRequest
+	8,  // 19: opens3.quota.v1.QuotaLedger.ReadUsage:input_type -> opens3.quota.v1.GetUsageRequest
+	21, // 20: opens3.quota.v1.QuotaLedger.CreateLimitedBucket:input_type -> opens3.quota.v1.CreateLimitedBucketRequest
+	5,  // 21: opens3.quota.v1.QuotaService.ReserveUpload:output_type -> opens3.quota.v1.CheckQuotaResponse
+	22, // 22: opens3.quota.v1.QuotaService.CreateBucket:output_type -> opens3.quota.v1.CreateBucketResponse
+	5,  // 23: opens3.quota.v1.QuotaService.CheckQuota:output_type -> opens3.quota.v1.CheckQuotaResponse
+	7,  // 24: opens3.quota.v1.QuotaService.UpdateUsage:output_type -> opens3.quota.v1.UpdateUsageResponse
+	9,  // 25: opens3.quota.v1.QuotaService.GetUsage:output_type -> opens3.quota.v1.GetUsageResponse
+	11, // 26: opens3.quota.v1.QuotaService.SetQuota:output_type -> opens3.quota.v1.SetQuotaResponse
+	13, // 27: opens3.quota.v1.QuotaService.GetQuota:output_type -> opens3.quota.v1.GetQuotaResponse
+	15, // 28: opens3.quota.v1.QuotaService.DeleteSubject:output_type -> opens3.quota.v1.DeleteSubjectResponse
+	17, // 29: opens3.quota.v1.QuotaService.HealthCheck:output_type -> opens3.quota.v1.HealthCheckResponse
+	5,  // 30: opens3.quota.v1.QuotaLedger.Reserve:output_type -> opens3.quota.v1.CheckQuotaResponse
+	9,  // 31: opens3.quota.v1.QuotaLedger.ReadUsage:output_type -> opens3.quota.v1.GetUsageResponse
+	22, // 32: opens3.quota.v1.QuotaLedger.CreateLimitedBucket:output_type -> opens3.quota.v1.CreateBucketResponse
+	21, // [21:33] is the sub-list for method output_type
+	9,  // [9:21] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_quota_proto_init() }
@@ -1124,9 +1462,9 @@ func file_quota_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_quota_proto_rawDesc), len(file_quota_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   16,
+			NumMessages:   21,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_quota_proto_goTypes,
 		DependencyIndexes: file_quota_proto_depIdxs,
